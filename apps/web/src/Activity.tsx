@@ -17,7 +17,8 @@ export function ActivityPage() {
   const countdown = (t: Torrent) => {
     if (t.countdownSeconds === null) return '—';
     if (!t.clientHealthy) return 'stale';
-    return duration(t.countdownSeconds - (now - t.lastObservedAt) / 1000);
+    const left = t.countdownSeconds - (now - t.lastObservedAt) / 1000;
+    return left <= 0 ? 'due' : duration(left);
   };
 
   const cols: Array<Col<Torrent>> = [
