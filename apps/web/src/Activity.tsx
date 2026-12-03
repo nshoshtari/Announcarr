@@ -152,8 +152,9 @@ function Checklist({ steps }: { steps: ChecklistStep[] }) {
   return (
     <ol className="checklist">
       {steps.map((s) => {
-        // Live countdown for a future expected time (e.g. the end of the grace period).
-        const future = s.at !== null && s.at > now && s.status !== 'done';
+        // Expected times (next announce, end of grace, retry) get a live countdown instead of a stale number.
+        const expected = s.at !== null && s.status !== 'done';
+        const left = expected ? (s.at! - now) / 1000 : 0;
         return (
           <li key={s.id} className={`step step-${s.status}`}>
             <span className="mark" aria-label={s.status}>{MARK[s.status]}</span>
@@ -161,7 +162,9 @@ function Checklist({ steps }: { steps: ChecklistStep[] }) {
             <span className="stepdetail">
               {s.detail}
               {s.at !== null && s.status === 'done' && <span className="muted"> — {dateTime(s.at)}</span>}
-              {future && s.id === 'grace' && <span className="muted"> — {dateTime(s.at)} (in {duration((s.at! - now) / 1000)})</span>}
+              {expected && (
+                <span className="muted"> — {new Date(s.at!).toLocaleTimeString()} ({left > 0 ? `in ${duration(left)}` : 'due, waiting for the next poll'})</span>
+              )}
             </span>
           </li>
         );

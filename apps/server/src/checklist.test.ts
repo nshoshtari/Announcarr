@@ -13,6 +13,7 @@ const base = (p: Partial<ChecklistInput> = {}): ChecklistInput => ({
   seedingSeconds: 4000,
   requiredSeedSeconds: 518400,
   countdownSeconds: 600,
+  lastObservedAt: NOW - 10_000,
   eligibility: elig,
   evidence: emptyEvidence(),
   graceSeconds: 600,
@@ -37,7 +38,8 @@ describe('buildChecklist', () => {
   it('eligible, waiting for an announce', () => {
     const steps = buildChecklist(base());
     expect(steps.map((s) => s.status)).toEqual(['done', 'done', 'current', 'pending', 'pending', 'pending']);
-    expect(steps[2]!.detail).toContain('Next announce');
+    expect(steps[2]!.detail).toContain('expected');
+    expect(steps[2]!.at).toBe(NOW - 10_000 + 600_000); // an absolute time, not a stale "N seconds"
   });
 
   it('announce seen, waiting for the confirming poll (grace already running)', () => {
@@ -51,7 +53,8 @@ describe('buildChecklist', () => {
     const seen = NOW - 60_000;
     const steps = buildChecklist(base({ evidence: { ...emptyEvidence(), announceSeenAt: seen, confirmations: 2 } }));
     expect(steps.map((s) => s.status)).toEqual(['done', 'done', 'done', 'done', 'current', 'pending']);
-    expect(steps[4]!.detail).toContain('Ends');
+    expect(steps[4]!.detail).toContain('after the observed announce');
+    expect(steps[4]!.detail).not.toMatch(/from now/);
   });
 
   it('ready: grace done, cleanup pending and explains dry-run', () => {

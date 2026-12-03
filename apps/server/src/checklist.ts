@@ -19,6 +19,8 @@ export interface ChecklistInput {
   seedingSeconds: number | null;
   requiredSeedSeconds: number | null;
   countdownSeconds: number | null;
+  /** When countdownSeconds was read (ms), so the expected announce time can be derived. */
+  lastObservedAt: number;
   eligibility: EligibilitySnapshot | null;
   evidence: Evidence;
   graceSeconds: number | null;
@@ -83,10 +85,10 @@ export function buildChecklist(i: ChecklistInput): ChecklistStep[] {
           label: 'Announce observed',
           status: 'pending',
           detail:
-            eligible && i.countdownSeconds !== null
-              ? `Next announce in about ${formatDuration(i.countdownSeconds)}${e.note ? `. ${e.note}` : ''}`
-              : 'Needs a scheduled announce after the requirement is met',
-          at: null,
+            (eligible && i.countdownSeconds !== null ? 'Next scheduled announce expected' : 'Needs a scheduled announce after the requirement is met') +
+            (e.note ? `. ${e.note}` : ''),
+          // Absolute time, so the UI can count down live instead of showing a stale number.
+          at: eligible && i.countdownSeconds !== null ? i.lastObservedAt + i.countdownSeconds * 1000 : null,
         },
   );
 
@@ -111,7 +113,7 @@ export function buildChecklist(i: ChecklistInput): ChecklistStep[] {
           status: 'pending',
           detail:
             graceEnds !== null
-              ? `Ends ${formatDuration(Math.max(0, (graceEnds - i.now) / 1000))} from now (${formatDuration(i.graceSeconds ?? 0)} after the announce)`
+              ? `Ends ${formatDuration(i.graceSeconds ?? 0)} after the observed announce`
               : `${formatDuration(i.graceSeconds ?? 0)}, counted from the observed announce`,
           at: graceEnds,
         },
