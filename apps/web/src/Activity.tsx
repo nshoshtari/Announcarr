@@ -1,29 +1,9 @@
 import { useMemo, useState } from 'react';
 import { type Activity as ActivityData, type Torrent, type TorrentDetail } from './api';
 import { ErrorNote, LIMITATION, PageHead, StateBadge } from './components';
-import { ACTION_LABEL, dateTime, duration, ratio } from './format';
+import { ACTION_LABEL, ago, dateTime, duration, ratio } from './format';
 import { usePoll, useNow } from './hooks';
-
-type SortKey = 'name' | 'client' | 'trackerHost' | 'category' | 'ratio' | 'requiredRatio' | 'seedingSeconds' | 'requiredSeedSeconds' | 'countdown' | 'state';
-
-const COLUMNS: Array<{ key: SortKey; label: string; numeric?: boolean }> = [
-  { key: 'name', label: 'Torrent' },
-  { key: 'client', label: 'Client' },
-  { key: 'trackerHost', label: 'Tracker' },
-  { key: 'category', label: 'Category' },
-  { key: 'ratio', label: 'Ratio', numeric: true },
-  { key: 'requiredRatio', label: 'Req. ratio', numeric: true },
-  { key: 'seedingSeconds', label: 'Seeded', numeric: true },
-  { key: 'requiredSeedSeconds', label: 'Req. time', numeric: true },
-  { key: 'countdown', label: 'Next announce', numeric: true },
-  { key: 'state', label: 'State' },
-];
-
-function sortValue(t: Torrent, key: SortKey): string | number {
-  if (key === 'countdown') return t.countdownSeconds ?? Number.MAX_SAFE_INTEGER;
-  const v = t[key as keyof Torrent];
-  return typeof v === 'number' ? v : String(v ?? '').toLowerCase();
-}
+import { ColumnPicker, useColumns, type Col } from './columns';
 
 export function ActivityPage() {
   const { data, error } = usePoll<ActivityData>('/api/activity', 5000);
@@ -31,32 +11,47 @@ export function ActivityPage() {
   const [text, setText] = useState('');
   const [state, setState] = useState('');
   const [client, setClient] = useState('');
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'state', desc: false });
+  const [sort, setSort] = useState<{ id: string; desc: boolean }>({ id: 'state', desc: false });
   const [selected, setSelected] = useState<number | null>(null);
 
-  const clients = useMemo(() => [...new Set((data?.torrents ?? []).map((t) => t.client))].sort(), [data]);
-  const rows = useMemo(() => {
-    const q = text.toLowerCase();
-    const filtered = (data?.torrents ?? []).filter(
-      (t) =>
-        (!state || t.state === state) &&
-        (!client || t.client === client) &&
-        (!q || `${t.name} ${t.trackerHost} ${t.category}`.toLowerCase().includes(q)),
-    );
-    return filtered.sort((a, b) => {
-      const x = sortValue(a, sort.key);
-      const y = sortValue(b, sort.key);
-      const c = x < y ? -1 : x > y ? 1 : 0;
-      return sort.desc ? -c : c;
-    });
-  }, [data, text, state, client, sort]);
-
-  const s = data?.summary;
   const countdown = (t: Torrent) => {
     if (t.countdownSeconds === null) return '—';
     if (!t.clientHealthy) return 'stale';
     return duration(t.countdownSeconds - (now - t.lastObservedAt) / 1000);
   };
+
+  const cols: Array<Col<Torrent>> = [
+    { id: 'name', label: 'Torrent', locked: true, className: 'name', sortValue: (t) => t.name.toLowerCase(), render: (t) => t.name },
+    { id: 'client', label: 'Client', sortValue: (t) => t.client.toLowerCase(), render: (t) => <>{t.client}{!t.clientHealthy && <span className="muted"> (offline)</span>}</> },
+    { id: 'tracker', label: 'Tracker', sortValue: (t) => t.trackerHost ?? '', render: (t) => t.trackerHost ?? '—' },
+    { id: 'category', label: 'Category', sortValue: (t) => t.category, render: (t) => t.category || '—' },
+    { id: 'ratio', label: 'Ratio', numeric: true, sortValue: (t) => t.ratio ?? -1, render: (t) => ratio(t.ratio) },
+    { id: 'reqRatio', label: 'Req. ratio', numeric: true, sortValue: (t) => t.requiredRatio ?? -1, render: (t) => ratio(t.requiredRatio) },
+    { id: 'seeded', label: 'Seeded', numeric: true, sortValue: (t) => t.seedingSeconds ?? -1, render: (t) => duration(t.seedingSeconds) },
+    { id: 'reqTime', label: 'Req. time', numeric: true, sortValue: (t) => t.requiredSeedSeconds ?? -1, render: (t) => duration(t.requiredSeedSeconds) },
+    { id: 'next', label: 'Next announce', numeric: true, sortValue: (t) => t.countdownSeconds ?? Number.MAX_SAFE_INTEGER, render: countdown },
+    { id: 'state', label: 'State', sortValue: (t) => t.state, render: (t) => <StateBadge state={t.state} /> },
+    { id: 'reason', label: 'Eligibility / blocked reason', className: 'reason', render: (t) => t.blockedReason ?? t.eligibleReason ?? '—' },
+    { id: 'seen', label: 'Last observed', defaultHidden: true, sortValue: (t) => t.lastObservedAt, render: (t) => ago(t.lastObservedAt, now) },
+  ];
+  const columns = useColumns('activity', cols);
+  const sortCol = cols.find((c) => c.id === sort.id);
+
+  const clients = useMemo(() => [...new Set((data?.torrents ?? []).map((t) => t.client))].sort(), [data]);
+  const rows = (data?.torrents ?? [])
+    .filter((t) => {
+      const q = text.toLowerCase();
+      return (!state || t.state === state) && (!client || t.client === client) && (!q || `${t.name} ${t.trackerHost} ${t.category}`.toLowerCase().includes(q));
+    })
+    .sort((a, b) => {
+      if (!sortCol?.sortValue) return 0;
+      const x = sortCol.sortValue(a);
+      const y = sortCol.sortValue(b);
+      const c = x < y ? -1 : x > y ? 1 : 0;
+      return sort.desc ? -c : c;
+    });
+
+  const s = data?.summary;
 
   return (
     <>
@@ -81,36 +76,33 @@ export function ActivityPage() {
           <option value="">All clients</option>
           {clients.map((c) => <option key={c}>{c}</option>)}
         </select>
+        <ColumnPicker cols={cols} hidden={columns.hidden} toggle={columns.toggle} reset={columns.reset} />
       </div>
       <div className="tablewrap">
         <table>
           <thead>
             <tr>
-              {COLUMNS.map((c) => (
-                <th key={c.key} className={c.numeric ? 'num' : ''} onClick={() => setSort({ key: c.key, desc: sort.key === c.key && !sort.desc })} aria-sort={sort.key === c.key ? (sort.desc ? 'descending' : 'ascending') : 'none'}>
-                  {c.label}{sort.key === c.key ? (sort.desc ? ' ▾' : ' ▴') : ''}
+              {columns.visible.map((c) => (
+                <th
+                  key={c.id}
+                  className={c.numeric ? 'num' : ''}
+                  onClick={c.sortValue ? () => setSort({ id: c.id, desc: sort.id === c.id && !sort.desc }) : undefined}
+                  aria-sort={c.sortValue ? (sort.id === c.id ? (sort.desc ? 'descending' : 'ascending') : 'none') : undefined}
+                >
+                  {c.label}{sort.id === c.id ? (sort.desc ? ' ▾' : ' ▴') : ''}
                 </th>
               ))}
-              <th>Eligibility / blocked reason</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((t) => (
               <tr key={t.id} className={selected === t.id ? 'clickable selected' : 'clickable'} onClick={() => setSelected(selected === t.id ? null : t.id)}>
-                <td className="name" title={t.name}>{t.name}</td>
-                <td>{t.client}{!t.clientHealthy && <span className="muted"> (offline)</span>}</td>
-                <td>{t.trackerHost ?? '—'}</td>
-                <td>{t.category || '—'}</td>
-                <td className="num">{ratio(t.ratio)}</td>
-                <td className="num">{ratio(t.requiredRatio)}</td>
-                <td className="num">{duration(t.seedingSeconds)}</td>
-                <td className="num">{duration(t.requiredSeedSeconds)}</td>
-                <td className="num">{countdown(t)}</td>
-                <td><StateBadge state={t.state} /></td>
-                <td className="reason">{t.blockedReason ?? t.eligibleReason ?? '—'}</td>
+                {columns.visible.map((c) => (
+                  <td key={c.id} className={[c.className, c.numeric ? 'num' : ''].filter(Boolean).join(' ')} title={c.id === 'name' ? t.name : undefined}>{c.render(t)}</td>
+                ))}
               </tr>
             ))}
-            {rows.length === 0 && <tr><td colSpan={11} className="empty">{data ? 'No managed torrents match.' : 'Loading…'} Torrents appear here once a client and a matching tracker rule are configured.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={columns.visible.length} className="empty">{data ? 'No managed torrents match.' : 'Loading…'} Torrents appear here once a client and a matching tracker rule are configured.</td></tr>}
           </tbody>
         </table>
       </div>

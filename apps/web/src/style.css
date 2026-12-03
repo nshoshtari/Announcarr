@@ -87,3 +87,9 @@ tr.clickable { cursor: pointer; }
   .kv { grid-template-columns: 1fr; }
   header { height: auto; padding: 6px 10px; }
 }
+
+.picker { position: relative; }
+.picker summary { cursor: pointer; list-style: none; padding: 5px 10px; border: 1px solid var(--border); border-radius: 3px; background: var(--btn); user-select: none; }
+.picker summary::-webkit-details-marker { display: none; }
+.picker[open] summary { border-color: var(--accent); }
+.picker .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 3; min-width: 220px; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 3px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
