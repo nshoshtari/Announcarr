@@ -24,6 +24,7 @@ describe('lifecycle through the poller', () => {
     await s.step(60, { reannounceSeconds: 20 });
     await s.step(60, { reannounceSeconds: 3600 });
     expect(s.fake.calls).toEqual([]); // announce seen, not yet confirmed
+    expect(only(s)[0]!.state).toBe('ANNOUNCE_OBSERVED');
     await s.step(60, { reannounceSeconds: 3540 });
     expect(s.fake.calls).toEqual(['stop:aaaa']);
     expect(only(s)[0]!.state).toBe('COMPLETED');

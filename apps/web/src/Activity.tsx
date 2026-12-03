@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
-import { type Activity as ActivityData, type Torrent, type TorrentDetail } from './api';
+import { type Activity as ActivityData, type ChecklistStep, type Torrent, type TorrentDetail } from './api';
 import { ErrorNote, LIMITATION, PageHead, StateBadge } from './components';
-import { ACTION_LABEL, ago, dateTime, duration, ratio } from './format';
+import { ACTION_LABEL, STATE_LABEL, ago, dateTime, duration, ratio } from './format';
 import { usePoll, useNow } from './hooks';
 import { ColumnPicker, useColumns, type Col } from './columns';
 
@@ -39,7 +39,7 @@ export function ActivityPage() {
     { id: 'reqTime', label: 'Req. time', numeric: true, sortValue: (t) => t.requiredSeedSeconds ?? -1, render: (t) => duration(t.requiredSeedSeconds) },
     { id: 'next', label: 'Next announce', numeric: true, sortValue: (t) => t.countdownSeconds ?? Number.MAX_SAFE_INTEGER, render: countdown },
     { id: 'state', label: 'State', sortValue: (t) => t.state, render: (t) => <StateBadge state={t.state} /> },
-    { id: 'reason', label: 'Eligibility / blocked reason', className: 'reason', render: (t) => t.blockedReason ?? t.eligibleReason ?? '—' },
+    { id: 'reason', label: 'Eligibility / blocked reason', className: 'reason', render: (t) => t.blockedReason ?? (t.state === 'AWAITING_ANNOUNCE' || t.state === 'ANNOUNCE_OBSERVED' || t.state === 'READY' ? t.reason : t.eligibleReason) ?? '—' },
     { id: 'seen', label: 'Last observed', defaultHidden: true, sortValue: (t) => t.lastObservedAt, render: (t) => ago(t.lastObservedAt, now) },
   ];
   const columns = useColumns('activity', cols);
@@ -70,6 +70,7 @@ export function ActivityPage() {
       <div className="summary">
         <div><b>{s?.seeding ?? 0}</b> Seeding</div>
         <div><b>{s?.awaitingAnnounce ?? 0}</b> Awaiting announce</div>
+        <div><b>{s?.announceObserved ?? 0}</b> Announce observed</div>
         <div><b>{s?.ready ?? 0}</b> Ready</div>
         <div><b>{s?.blocked ?? 0}</b> Blocked</div>
         <div><b>{s?.completed ?? 0}</b> Completed</div>
@@ -78,7 +79,7 @@ export function ActivityPage() {
         <input placeholder="Filter by name, tracker, category" value={text} onChange={(e) => setText(e.target.value)} />
         <select value={state} onChange={(e) => setState(e.target.value)} aria-label="State">
           <option value="">All states</option>
-          {['SEEDING', 'AWAITING_ANNOUNCE', 'READY', 'BLOCKED', 'COMPLETED'].map((x) => <option key={x} value={x}>{x.replace('_', ' ').toLowerCase()}</option>)}
+          {['SEEDING', 'AWAITING_ANNOUNCE', 'ANNOUNCE_OBSERVED', 'READY', 'BLOCKED', 'COMPLETED'].map((x) => <option key={x} value={x}>{STATE_LABEL[x]}</option>)}
         </select>
         <select value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client">
           <option value="">All clients</option>
@@ -145,35 +146,46 @@ export function ActivityPage() {
   );
 }
 
+const MARK = { done: '✓', current: '●', pending: '○', failed: '✗' } as const;
+
+function Checklist({ steps }: { steps: ChecklistStep[] }) {
+  const now = useNow(1000);
+  return (
+    <ol className="checklist">
+      {steps.map((s) => {
+        // Expected times (next announce, end of grace, retry) get a live countdown instead of a stale number.
+        const expected = s.at !== null && s.status !== 'done';
+        const left = expected ? (s.at! - now) / 1000 : 0;
+        return (
+          <li key={s.id} className={`step step-${s.status}`}>
+            <span className="mark" aria-label={s.status}>{MARK[s.status]}</span>
+            <span className="steplabel">{s.label}</span>
+            <span className="stepdetail">
+              {s.detail}
+              {s.at !== null && s.status === 'done' && <span className="muted"> — {dateTime(s.at)}</span>}
+              {expected && (
+                <span className="muted"> — {new Date(s.at!).toLocaleTimeString()} ({left > 0 ? `in ${duration(left)}` : 'due, waiting for the next poll'})</span>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function Detail({ id }: { id: number }) {
   const { data, error } = usePoll<TorrentDetail>(`/api/activity/${id}`, 5000);
   if (!data) return <div className="expand"><ErrorNote error={error} />Loading…</div>;
   const e = data.evidence;
   return (
     <div className="expand">
+      <Checklist steps={data.checklist} />
       <dl className="kv">
-        <dt>Why</dt><dd>{data.reason}</dd>
-        {data.blockedReason && (<><dt>Blocked because</dt><dd className="error">{data.blockedReason}</dd></>)}
+        <dt>Summary</dt><dd>{data.reason}</dd>
+        {e.note && (<><dt>Note</dt><dd>{e.note}</dd></>)}
         <dt>Rule</dt><dd>{data.ruleName ?? 'none'} — action: {data.action ? ACTION_LABEL[data.action] : '—'}; extra grace {duration(data.graceSeconds ?? 0)}</dd>
         <dt>Client / tracker</dt><dd>{data.client} / {data.trackerHost ?? '—'} (client state: {data.torrentState ?? '—'})</dd>
-        <dt>Eligible since</dt>
-        <dd>
-          {data.eligibility
-            ? `${dateTime(data.eligibility.at)} — ${data.eligibility.reason} (ratio ${ratio(data.eligibility.ratio)}, seeded ${duration(data.eligibility.seedingSeconds)}, announce due in ${duration(data.eligibility.countdownSeconds)}, tracker ${data.eligibility.trackerStatus})`
-            : 'Not eligible yet'}
-        </dd>
-        <dt>Announce evidence</dt>
-        <dd>
-          {e.announceSeenAt
-            ? `A schedule-consistent announce was observed at ${dateTime(e.announceSeenAt)}; ${e.confirmations} confirming observation(s).`
-            : 'No announce has been observed since eligibility.'}
-          {e.note && <><br />{e.note}</>}
-        </dd>
-        <dt>Cleanup</dt>
-        <dd>
-          {data.completedAt ? `Performed ${dateTime(data.completedAt)}` : data.dryRunLogged ? 'Dry run: decision recorded, nothing was changed' : 'Not performed'}
-          {data.cleanupAttempts > 0 && ` — ${data.cleanupAttempts} failed attempt(s), next retry ${dateTime(data.nextAttemptAt)}`}
-        </dd>
         <dt>Info hash</dt><dd className="mono">{data.hash}</dd>
       </dl>
     </div>

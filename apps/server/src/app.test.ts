@@ -136,6 +136,18 @@ describe('safe defaults and credential handling', () => {
     expect(JSON.parse(body).torrents[0]).toHaveProperty('state', 'AWAITING_ANNOUNCE');
   });
 
+  it('includes a checklist in the torrent detail, reflecting dry-run', async () => {
+    const { app, s } = await start();
+    const cookie = await login(app);
+    s.fake.add((await import('./testkit.js')).torrent({ ratio: 1.2, uploaded: 1200 }));
+    await s.step(0);
+    const id = (await app.inject({ url: '/api/activity', headers: { cookie } })).json().torrents[0].id;
+    const detail = (await app.inject({ url: `/api/activity/${id}`, headers: { cookie } })).json();
+    expect(detail.checklist.map((x: { id: string; status: string }) => `${x.id}:${x.status}`)).toEqual([
+      'requirement:done', 'blockers:done', 'announce:current', 'confirmation:pending', 'grace:pending', 'cleanup:pending',
+    ]);
+  });
+
   it('settings changes persist and validate', async () => {
     const { app } = await start();
     const cookie = await login(app);

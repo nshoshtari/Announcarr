@@ -31,8 +31,9 @@ removes it according to your per-tracker rules.
 | State | Meaning |
 |---|---|
 | `SEEDING` | Neither requirement met. |
-| `AWAITING_ANNOUNCE` | Eligible locally; no sufficient announce evidence yet (also used while the torrent is not actively seeding). |
-| `READY` | Announce evidence observed and grace period passed. Cleanup runs (unless dry-run). |
+| `AWAITING_ANNOUNCE` | Eligible locally; no announce has been observed since eligibility yet (also used while the torrent is not actively seeding). |
+| `ANNOUNCE_OBSERVED` | A scheduled announce was observed after eligibility. Waiting for a confirming observation and the rule's grace period. |
+| `READY` | Announce observed, confirmed, and the grace period has passed. Cleanup runs (unless dry-run). |
 | `COMPLETED` | Cleanup performed. Never repeated for that torrent. |
 | `BLOCKED` | Cleanup cannot safely proceed (tracker error, no countdown reported, ambiguous rule, file deletion not permitted…). The reason is shown. |
 

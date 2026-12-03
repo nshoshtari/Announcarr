@@ -1,4 +1,4 @@
-export type LifecycleState = 'SEEDING' | 'AWAITING_ANNOUNCE' | 'READY' | 'COMPLETED' | 'BLOCKED';
+export type LifecycleState = 'SEEDING' | 'AWAITING_ANNOUNCE' | 'ANNOUNCE_OBSERVED' | 'READY' | 'COMPLETED' | 'BLOCKED';
 export type CleanupAction = 'stop' | 'remove' | 'remove_with_files';
 
 export interface Torrent {
@@ -30,6 +30,14 @@ export interface Evidence {
   note: string | null;
 }
 
+export interface ChecklistStep {
+  id: string;
+  label: string;
+  status: 'done' | 'current' | 'pending' | 'failed';
+  detail: string;
+  at: number | null;
+}
+
 export interface TorrentDetail extends Torrent {
   hash: string;
   ruleName: string | null;
@@ -38,6 +46,7 @@ export interface TorrentDetail extends Torrent {
   torrentState: string | null;
   eligibility: { at: number; reason: string; ratio: number; seedingSeconds: number; countdownSeconds: number | null; trackerStatus: string } | null;
   evidence: Evidence;
+  checklist: ChecklistStep[];
   dryRunLogged: boolean;
   cleanupAttempts: number;
   nextAttemptAt: number | null;
@@ -48,7 +57,7 @@ export interface TorrentDetail extends Torrent {
 export interface Activity {
   dryRun: boolean;
   lastPollCompletedAt: number | null;
-  summary: { seeding: number; awaitingAnnounce: number; ready: number; blocked: number; completed: number };
+  summary: { seeding: number; awaitingAnnounce: number; announceObserved: number; ready: number; blocked: number; completed: number };
   torrents: Torrent[];
 }
 
