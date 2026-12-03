@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { type Activity as ActivityData, type Torrent, type TorrentDetail } from './api';
 import { ErrorNote, LIMITATION, PageHead, StateBadge } from './components';
 import { ACTION_LABEL, ago, dateTime, duration, ratio } from './format';
@@ -12,7 +12,14 @@ export function ActivityPage() {
   const [state, setState] = useState('');
   const [client, setClient] = useState('');
   const [sort, setSort] = useState<{ id: string; desc: boolean }>({ id: 'state', desc: false });
-  const [selected, setSelected] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const toggleRow = (id: number) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const countdown = (t: Torrent) => {
     if (t.countdownSeconds === null) return '—';
@@ -96,35 +103,55 @@ export function ActivityPage() {
             </tr>
           </thead>
           <tbody>
-            {rows.map((t) => (
-              <tr key={t.id} className={selected === t.id ? 'clickable selected' : 'clickable'} onClick={() => setSelected(selected === t.id ? null : t.id)}>
-                {columns.visible.map((c) => (
-                  <td key={c.id} className={[c.className, c.numeric ? 'num' : ''].filter(Boolean).join(' ')} title={c.id === 'name' ? t.name : undefined}>{c.render(t)}</td>
-                ))}
-              </tr>
-            ))}
+            {rows.map((t) => {
+              const open = expanded.has(t.id);
+              return (
+                <Fragment key={t.id}>
+                  <tr
+                    className={open ? 'clickable selected' : 'clickable'}
+                    onClick={() => toggleRow(t.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleRow(t.id);
+                      }
+                    }}
+                    tabIndex={0}
+                    aria-expanded={open}
+                  >
+                    {columns.visible.map((c, i) => (
+                      <td key={c.id} className={[c.className, c.numeric ? 'num' : ''].filter(Boolean).join(' ')} title={c.id === 'name' ? t.name : undefined}>
+                        {i === 0 && <span className="chevron" aria-hidden>{open ? '▾' : '▸'}</span>}
+                        {c.render(t)}
+                      </td>
+                    ))}
+                  </tr>
+                  {open && (
+                    <tr className="detailrow">
+                      <td colSpan={columns.visible.length}>
+                        <Detail id={t.id} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
             {rows.length === 0 && <tr><td colSpan={columns.visible.length} className="empty">{data ? 'No managed torrents match.' : 'Loading…'} Torrents appear here once a client and a matching tracker rule are configured.</td></tr>}
           </tbody>
         </table>
       </div>
-      {selected !== null && <Detail id={selected} onClose={() => setSelected(null)} />}
       <p className="muted small">{LIMITATION}</p>
     </>
   );
 }
 
-function Detail({ id, onClose }: { id: number; onClose: () => void }) {
+function Detail({ id }: { id: number }) {
   const { data, error } = usePoll<TorrentDetail>(`/api/activity/${id}`, 5000);
-  if (!data) return <section className="panel"><ErrorNote error={error} />Loading…</section>;
+  if (!data) return <div className="expand"><ErrorNote error={error} />Loading…</div>;
   const e = data.evidence;
   return (
-    <section className="panel">
-      <div className="pagehead">
-        <h3>{data.name}</h3>
-        <button onClick={onClose}>Close</button>
-      </div>
+    <div className="expand">
       <dl className="kv">
-        <dt>State</dt><dd><StateBadge state={data.state} /></dd>
         <dt>Why</dt><dd>{data.reason}</dd>
         {data.blockedReason && (<><dt>Blocked because</dt><dd className="error">{data.blockedReason}</dd></>)}
         <dt>Rule</dt><dd>{data.ruleName ?? 'none'} — action: {data.action ? ACTION_LABEL[data.action] : '—'}; extra grace {duration(data.graceSeconds ?? 0)}</dd>
@@ -149,6 +176,6 @@ function Detail({ id, onClose }: { id: number; onClose: () => void }) {
         </dd>
         <dt>Info hash</dt><dd className="mono">{data.hash}</dd>
       </dl>
-    </section>
+    </div>
   );
 }

@@ -93,3 +93,8 @@ tr.clickable { cursor: pointer; }
 .picker summary::-webkit-details-marker { display: none; }
 .picker[open] summary { border-color: var(--accent); }
 .picker .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 3; min-width: 220px; display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 3px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
+
+.chevron { display: inline-block; width: 1.1em; color: var(--muted); }
+tr.detailrow:hover { background: transparent; }
+tr.detailrow td { white-space: normal; background: var(--row); padding: 10px 14px 12px 28px; cursor: default; }
+.expand .kv { max-width: 1100px; }
