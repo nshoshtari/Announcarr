@@ -1,0 +1,20 @@
+# Changelog
+
+## [0.2.0](https://github.com/nshoshtari/Announcarr/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### Features
+
+* allow clients to opt out of the include category/tag requirement for file deletion ([300151e](https://github.com/nshoshtari/Announcarr/commit/300151e0aab889152aa746c36cf59268d5f8a9b8))
+* allow clients to opt out of the include category/tag requirement for file deletion ([d1492cb](https://github.com/nshoshtari/Announcarr/commit/d1492cb2c2c6d5208c3612e00b70165b9daeb8d8))
+* expandable activity rows ([c79b2e3](https://github.com/nshoshtari/Announcarr/commit/c79b2e36fa65ed48b385c015ba5487de76f5177e))
+* **ui:** add favicon ([d5d3729](https://github.com/nshoshtari/Announcarr/commit/d5d3729b0b6574e4db73e129f272626209b815f4))
+* **ui:** add favicon ([36a8c01](https://github.com/nshoshtari/Announcarr/commit/36a8c01646c8085be1788aed2b1ffee485cfa46c))
+* **ui:** choose visible table columns ([2928388](https://github.com/nshoshtari/Announcarr/commit/292838840daab575c378112e20a1c7ee4fb99c3f))
+* **ui:** choose visible table columns ([432456b](https://github.com/nshoshtari/Announcarr/commit/432456b86c32e883a07f91232b10aa8b9f3a0819))
+* **ui:** expand activity rows inline instead of a detail panel below the table ([2d22656](https://github.com/nshoshtari/Announcarr/commit/2d226569155f76fd0a5cc0c79c6caefaf80aa73e))
+
+
+### Bug Fixes
+
+* **ui:** show 'due' for elapsed countdowns and progress text for awaiting torrents ([3f60c56](https://github.com/nshoshtari/Announcarr/commit/3f60c563cffef053e8982d1e493052f3c7559447))
