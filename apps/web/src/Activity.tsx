@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
-import { type Activity as ActivityData, type Torrent, type TorrentDetail } from './api';
+import { type Activity as ActivityData, type ChecklistStep, type Torrent, type TorrentDetail } from './api';
 import { ErrorNote, LIMITATION, PageHead, StateBadge } from './components';
 import { ACTION_LABEL, ago, dateTime, duration, ratio } from './format';
 import { usePoll, useNow } from './hooks';
@@ -145,35 +145,43 @@ export function ActivityPage() {
   );
 }
 
+const MARK = { done: '✓', current: '●', pending: '○', failed: '✗' } as const;
+
+function Checklist({ steps }: { steps: ChecklistStep[] }) {
+  const now = useNow(1000);
+  return (
+    <ol className="checklist">
+      {steps.map((s) => {
+        // Live countdown for a future expected time (e.g. the end of the grace period).
+        const future = s.at !== null && s.at > now && s.status !== 'done';
+        return (
+          <li key={s.id} className={`step step-${s.status}`}>
+            <span className="mark" aria-label={s.status}>{MARK[s.status]}</span>
+            <span className="steplabel">{s.label}</span>
+            <span className="stepdetail">
+              {s.detail}
+              {s.at !== null && s.status === 'done' && <span className="muted"> — {dateTime(s.at)}</span>}
+              {future && s.id === 'grace' && <span className="muted"> — {dateTime(s.at)} (in {duration((s.at! - now) / 1000)})</span>}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function Detail({ id }: { id: number }) {
   const { data, error } = usePoll<TorrentDetail>(`/api/activity/${id}`, 5000);
   if (!data) return <div className="expand"><ErrorNote error={error} />Loading…</div>;
   const e = data.evidence;
   return (
     <div className="expand">
+      <Checklist steps={data.checklist} />
       <dl className="kv">
-        <dt>Why</dt><dd>{data.reason}</dd>
-        {data.blockedReason && (<><dt>Blocked because</dt><dd className="error">{data.blockedReason}</dd></>)}
+        <dt>Summary</dt><dd>{data.reason}</dd>
+        {e.note && (<><dt>Note</dt><dd>{e.note}</dd></>)}
         <dt>Rule</dt><dd>{data.ruleName ?? 'none'} — action: {data.action ? ACTION_LABEL[data.action] : '—'}; extra grace {duration(data.graceSeconds ?? 0)}</dd>
         <dt>Client / tracker</dt><dd>{data.client} / {data.trackerHost ?? '—'} (client state: {data.torrentState ?? '—'})</dd>
-        <dt>Eligible since</dt>
-        <dd>
-          {data.eligibility
-            ? `${dateTime(data.eligibility.at)} — ${data.eligibility.reason} (ratio ${ratio(data.eligibility.ratio)}, seeded ${duration(data.eligibility.seedingSeconds)}, announce due in ${duration(data.eligibility.countdownSeconds)}, tracker ${data.eligibility.trackerStatus})`
-            : 'Not eligible yet'}
-        </dd>
-        <dt>Announce evidence</dt>
-        <dd>
-          {e.announceSeenAt
-            ? `A schedule-consistent announce was observed at ${dateTime(e.announceSeenAt)}; ${e.confirmations} confirming observation(s).`
-            : 'No announce has been observed since eligibility.'}
-          {e.note && <><br />{e.note}</>}
-        </dd>
-        <dt>Cleanup</dt>
-        <dd>
-          {data.completedAt ? `Performed ${dateTime(data.completedAt)}` : data.dryRunLogged ? 'Dry run: decision recorded, nothing was changed' : 'Not performed'}
-          {data.cleanupAttempts > 0 && ` — ${data.cleanupAttempts} failed attempt(s), next retry ${dateTime(data.nextAttemptAt)}`}
-        </dd>
         <dt>Info hash</dt><dd className="mono">{data.hash}</dd>
       </dl>
     </div>

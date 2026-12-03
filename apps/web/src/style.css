@@ -98,3 +98,14 @@ tr.clickable { cursor: pointer; }
 tr.detailrow:hover { background: transparent; }
 tr.detailrow td { white-space: normal; background: var(--row); padding: 10px 14px 12px 28px; cursor: default; }
 .expand .kv { max-width: 1100px; }
+
+.checklist { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: 1.4em max-content 1fr; gap: 4px 10px; max-width: 1100px; }
+.checklist .step { display: contents; }
+.checklist .mark { text-align: center; font-weight: 700; }
+.checklist .steplabel { font-weight: 600; }
+.checklist .stepdetail { color: var(--muted); }
+.step-done .mark { color: var(--ok); }
+.step-current .mark { color: var(--warn); }
+.step-current .stepdetail { color: var(--text); }
+.step-failed .mark, .step-failed .stepdetail { color: var(--bad); }
+.step-pending .mark, .step-pending .steplabel { color: var(--muted); }

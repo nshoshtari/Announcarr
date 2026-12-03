@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { ClientError, QbitClient, normalizeBaseUrl, type TorrentClient } from './qbit.js';
 import type { Poller } from './poller.js';
 import { LOG_LEVELS, type ClientRecord, type Store, type TrackedTorrent } from './store.js';
+import { buildChecklist } from './checklist.js';
 import { hashPassword, newToken, safeEqual, sha256, verifyPassword } from './security.js';
 
 export const SESSION_COOKIE = 'announcarr_session';
@@ -113,7 +114,7 @@ function clientDto(c: ClientRecord, poller: Poller) {
   };
 }
 
-function torrentDto(t: TrackedTorrent, clients: Map<number, ClientRecord>, poller: Poller, detail: boolean) {
+function torrentDto(t: TrackedTorrent, clients: Map<number, ClientRecord>, poller: Poller, detail: boolean, dryRun = true) {
   const status = poller.getClientStatus(t.clientId);
   const summary = {
     id: t.id,
@@ -144,6 +145,7 @@ function torrentDto(t: TrackedTorrent, clients: Map<number, ClientRecord>, polle
     torrentState: t.torrentState,
     eligibility: t.eligibility,
     evidence: t.evidence,
+    checklist: buildChecklist({ ...t, now: Date.now(), dryRun, requiredRatio: t.requiredRatio, requiredSeedSeconds: t.requiredSeedSeconds }),
     dryRunLogged: t.dryRunLogged,
     cleanupAttempts: t.cleanupAttempts,
     nextAttemptAt: t.nextAttemptAt,
@@ -322,7 +324,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const { id } = idParam.parse(req.params);
     const row = store.getTracked(id);
     if (!row) return reply.code(404).send({ error: 'Not found' });
-    return torrentDto(row, new Map(store.listClients().map((c) => [c.id, c])), poller, true);
+    return torrentDto(row, new Map(store.listClients().map((c) => [c.id, c])), poller, true, store.getSettings().dryRun);
   });
 
   app.get('/api/history', async (req) => {

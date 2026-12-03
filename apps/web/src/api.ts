@@ -30,6 +30,14 @@ export interface Evidence {
   note: string | null;
 }
 
+export interface ChecklistStep {
+  id: string;
+  label: string;
+  status: 'done' | 'current' | 'pending' | 'failed';
+  detail: string;
+  at: number | null;
+}
+
 export interface TorrentDetail extends Torrent {
   hash: string;
   ruleName: string | null;
@@ -38,6 +46,7 @@ export interface TorrentDetail extends Torrent {
   torrentState: string | null;
   eligibility: { at: number; reason: string; ratio: number; seedingSeconds: number; countdownSeconds: number | null; trackerStatus: string } | null;
   evidence: Evidence;
+  checklist: ChecklistStep[];
   dryRunLogged: boolean;
   cleanupAttempts: number;
   nextAttemptAt: number | null;
