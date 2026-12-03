@@ -1,15 +1,15 @@
 services:
   announcarr:
-    image: ghcr.io/nshoshtari/announcarr:latest   # replace OWNER, or use `build: .`
-    container_name: announcarr
-    restart: unless-stopped
-    ports:
-      - "8787:8787"
-    environment:
-      - PORT=8787
-      - LOG_LEVEL=info
-      # Optional initial administrator. If omitted, a setup token is printed to `docker logs announcarr`.
-      # - ANNOUNCARR_USERNAME=admin
-      # - ANNOUNCARR_PASSWORD=change-me-to-something-long
-    volumes:
-      - ./config:/config   # must be writable by uid 1000 (the container's non-root user)
+    image: ghcr.io/nshoshtari/announcarr:latest
+ replace OWNER, or use `build: .` container_name: announcarr
+ replace OWNER, or use `build: .` restart: unless-stopped
+ replace OWNER, or use `build: .` ports:
+ replace OWNER, or use `build: .`   - "8787:8787"
+ replace OWNER, or use `build: .` environment:
+ replace OWNER, or use `build: .`   - PORT=8787
+ replace OWNER, or use `build: .`   - LOG_LEVEL=info
+ replace OWNER, or use `build: .`   # Optional initial administrator. If omitted, a setup token is printed to `docker logs announcarr`.
+ replace OWNER, or use `build: .`   # - ANNOUNCARR_USERNAME=admin
+ replace OWNER, or use `build: .`   # - ANNOUNCARR_PASSWORD=change-me-to-something-long
+ replace OWNER, or use `build: .` volumes:
+ replace OWNER, or use `build: .`   - ./config:/config   # must be writable by uid 1000 (the container's non-root user)

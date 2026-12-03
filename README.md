@@ -16,15 +16,15 @@ removes it according to your per-tracker rules.
 ## How it decides
 
 1. Every poll, for each enabled client, Announcarr reads torrents, their tracker list and the announce countdown
-   (`reannounce`) from the qBittorrent Web API. It never contacts trackers, scrapes sites, forces reannounces or touches statistics.
+ replace OWNER, or use `build: .`(`reannounce`) from the qBittorrent Web API. It never contacts trackers, scrapes sites, forces reannounces or touches statistics.
 2. Torrents are matched to a **rule** by exact tracker hostname. No match → never touched. Several matches → `BLOCKED`.
 3. A fully downloaded torrent is **eligible** when ratio ≥ rule ratio **OR** seeding time ≥ rule duration.
-   (Ratio is the lower of qBittorrent's ratio and uploaded/size, so partial-download accounting cannot inflate it.)
+ replace OWNER, or use `build: .`(Ratio is the lower of qBittorrent's ratio and uploaded/size, so partial-download accounting cannot inflate it.)
 4. Eligibility, ratio, seeding time, countdown and tracker status are persisted. The torrent keeps seeding.
 5. An announce counts as **observed** only if all hold:
-   - the previous observation was *after* eligibility, the torrent was actively seeding and the tracker `Working` with no error-like message;
-   - the countdown was nearly expired at that observation and has since jumped back up (a *scheduled* reset — a reset at any other time, e.g. a manual reannounce or client restart, is shown but not counted);
-   - there was no observation gap (missed polls, restarts) in between.
+ replace OWNER, or use `build: .`- the previous observation was *after* eligibility, the torrent was actively seeding and the tracker `Working` with no error-like message;
+ replace OWNER, or use `build: .`- the countdown was nearly expired at that observation and has since jumped back up (a *scheduled* reset — a reset at any other time, e.g. a manual reannounce or client restart, is shown but not counted);
+ replace OWNER, or use `build: .`- there was no observation gap (missed polls, restarts) in between.
 6. After that, the torrent needs one **confirming** observation and the rule's **grace period** to elapse → `READY`.
 7. Right before acting, Announcarr re-reads the torrent and tracker from the client and re-evaluates. Only then does it act.
 
@@ -47,17 +47,17 @@ Announcarr never prefers freeing disk space over fulfilling seeding obligations.
 ```yaml
 services:
   announcarr:
-    image: ghcr.io/OWNER/announcarr:latest
-    restart: unless-stopped
-    ports: ["8787:8787"]
-    volumes:
-      - ./config:/config      # persistent data; must be writable by uid 1000
+    image: ghcr.io/nshoshtari/announcarr:latest
+ replace OWNER, or use `build: .` restart: unless-stopped
+ replace OWNER, or use `build: .` ports: ["8787:8787"]
+ replace OWNER, or use `build: .` volumes:
+ replace OWNER, or use `build: .`   - ./config:/config      # persistent data; must be writable by uid 1000
 ```
 
 ```bash
 mkdir -p config && sudo chown 1000:1000 config && chmod 700 config
 docker compose up -d
-docker logs announcarr    # shows the one-time setup token on first start
+docker logs announcarr replace OWNER, or use `build: .` # shows the one-time setup token on first start
 ```
 
 Open `http://HOST:8787`, create the administrator account with the setup token (or preset
@@ -110,8 +110,8 @@ Requires Node 24 and npm (workspaces; no pnpm/Yarn).
 ```bash
 npm ci
 npm run typecheck && npm test && npm run build
-npm run dev -w @announcarr/web      # UI on :5173, proxies /api to :8787
-DATA_DIR=./data npm run dev         # API/poller on :8787
+npm run dev -w @announcarr/web replace OWNER, or use `build: .`   # UI on :5173, proxies /api to :8787
+DATA_DIR=./data npm run dev replace OWNER, or use `build: .`      # API/poller on :8787
 ```
 
 - `apps/server` — Fastify, `node:sqlite`, Zod. `engine.ts` is the pure lifecycle state machine; `poller.ts` orchestrates clients, persistence and cleanup; `qbit.ts` is the typed client abstraction (`TorrentClient`) so other clients can be added later.
@@ -128,3 +128,10 @@ DATA_DIR=./data npm run dev         # API/poller on :8787
 - Live testing against real trackers has not been done; verify in dry-run first.
 
 MIT licensed — see [LICENSE](LICENSE).
+
+## Releases
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org). [release-please](https://github.com/googleapis/release-please)
+keeps a release PR open on `main`: `fix:` → patch, `feat:` → minor (while below 1.0), `feat!:`/`BREAKING CHANGE:` → major.
+Merging that PR updates `CHANGELOG.md` and the package versions, creates the tag and GitHub Release, and publishes the multi-arch image to
+GHCR (`X.Y.Z`, `X.Y`, `latest`). To force a version (e.g. 1.0.0), add a `Release-As: 1.0.0` footer to a commit.
