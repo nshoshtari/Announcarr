@@ -1,0 +1,456 @@
+import { ClientError, type TorrentClient, type TorrentInfo, type TrackerInfo } from './qbit.js';
+import {
+  ACTIVE_STATES,
+  assessTracker,
+  effectiveRatio,
+  evaluate,
+  isComplete,
+  matchRule,
+  type CleanupAction,
+  type Observation,
+  type RuleConfig,
+  type Tracking,
+  type TrackerHealth,
+} from './engine.js';
+import type { ClientRecord, Settings, Store, TrackedTorrent } from './store.js';
+
+export interface Logger {
+  debug(obj: object, msg?: string): void;
+  info(obj: object, msg?: string): void;
+  warn(obj: object, msg?: string): void;
+  error(obj: object, msg?: string): void;
+}
+
+export interface ClientStatus {
+  clientId: number;
+  state: 'ok' | 'error' | 'disabled' | 'unknown';
+  lastAttemptAt: number | null;
+  lastSuccessAt: number | null;
+  lastError: string | null;
+  torrentCount: number | null;
+  /** Individual torrents that could not be evaluated in the last cycle. */
+  failedTorrents: number;
+}
+
+export interface PollerDeps {
+  store: Store;
+  createClient: (client: ClientRecord) => TorrentClient;
+  log: Logger;
+  now?: () => number;
+}
+
+const CONCURRENCY = 4;
+const MAX_BACKOFF_MS = 3_600_000;
+
+const errorText = (err: unknown) => (err instanceof ClientError ? err.message : err instanceof Error ? err.message : 'Unexpected error');
+
+async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]!);
+  });
+  await Promise.all(workers);
+}
+
+export function passesFilters(client: ClientRecord, t: Pick<TorrentInfo, 'category' | 'tags'>): boolean {
+  if (client.excludeCategories.includes(t.category)) return false;
+  if (client.includeCategories.length > 0 && !client.includeCategories.includes(t.category)) return false;
+  if (t.tags.some((tag) => client.excludeTags.includes(tag))) return false;
+  if (client.includeTags.length > 0 && !t.tags.some((tag) => client.includeTags.includes(tag))) return false;
+  return true;
+}
+
+function toTracking(row: TrackedTorrent): Tracking {
+  return {
+    state: row.state === 'COMPLETED' ? 'READY' : row.state,
+    reason: row.reason,
+    blockedReason: row.blockedReason,
+    eligibility: row.eligibility,
+    evidence: row.evidence,
+  };
+}
+
+export class Poller {
+  private readonly statuses = new Map<number, ClientStatus>();
+  private running = false;
+  private stopped = false;
+  private timer: NodeJS.Timeout | undefined;
+  private current: Promise<unknown> = Promise.resolve();
+  private lastPrune = 0;
+  lastPollStartedAt: number | null = null;
+  lastPollCompletedAt: number | null = null;
+  lastPollError: string | null = null;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: PollerDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  // ---- scheduling ----
+
+  start(): void {
+    this.stopped = false;
+    const loop = async () => {
+      this.current = this.pollOnce();
+      await this.current;
+      if (!this.stopped) this.timer = setTimeout(() => void loop(), this.deps.store.getSettings().pollIntervalSeconds * 1000);
+    };
+    void loop();
+  }
+
+  /** Graceful stop: lets an in-flight cycle finish so no cleanup is interrupted halfway through bookkeeping. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    clearTimeout(this.timer);
+    await this.current;
+  }
+
+  getClientStatuses(): ClientStatus[] {
+    return [...this.statuses.values()];
+  }
+
+  getClientStatus(id: number): ClientStatus | undefined {
+    return this.statuses.get(id);
+  }
+
+  /** Runs one polling cycle. Returns false (and does nothing) if one is already running. */
+  async pollOnce(): Promise<boolean> {
+    if (this.running) return false;
+    this.running = true;
+    this.lastPollStartedAt = this.now();
+    try {
+      const { store, log } = this.deps;
+      const settings = store.getSettings();
+      const rules = store.listRules();
+      const clients = store.listClients();
+      for (const id of this.statuses.keys()) if (!clients.some((c) => c.id === id)) this.statuses.delete(id);
+
+      // Clients are independent: one being down must never stop the others.
+      await Promise.all(
+        clients.map(async (client) => {
+          if (!client.enabled) {
+            this.setStatus(client.id, { state: 'disabled', failedTorrents: 0 });
+            return;
+          }
+          try {
+            await this.pollClient(client, rules, settings);
+          } catch (err) {
+            log.error({ client: client.name, err: errorText(err) }, 'Unexpected failure while polling client');
+            this.setStatus(client.id, { state: 'error', lastError: errorText(err) });
+          }
+        }),
+      );
+      this.housekeeping(settings);
+      this.lastPollError = null;
+      return true;
+    } catch (err) {
+      this.lastPollError = errorText(err);
+      this.deps.log.error({ err: this.lastPollError }, 'Polling cycle failed');
+      return true;
+    } finally {
+      this.lastPollCompletedAt = this.now();
+      this.running = false;
+    }
+  }
+
+  private housekeeping(settings: Settings): void {
+    const now = this.now();
+    if (now - this.lastPrune < 3_600_000) return;
+    this.lastPrune = now;
+    const pruned = this.deps.store.pruneHistory(settings.historyRetentionDays, now);
+    this.deps.store.pruneSessions(now);
+    if (pruned > 0) this.deps.log.info({ pruned }, 'Pruned old history entries');
+  }
+
+  private setStatus(clientId: number, patch: Partial<ClientStatus>): ClientStatus {
+    const prev = this.statuses.get(clientId) ?? {
+      clientId,
+      state: 'unknown' as const,
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastError: null,
+      torrentCount: null,
+      failedTorrents: 0,
+    };
+    const next = { ...prev, ...patch };
+    this.statuses.set(clientId, next);
+    return next;
+  }
+
+  // ---- per-client ----
+
+  private async pollClient(client: ClientRecord, rules: RuleConfig[], settings: Settings): Promise<void> {
+    const { store, log } = this.deps;
+    const api = this.deps.createClient(client);
+    const attemptAt = this.now();
+    let torrents: TorrentInfo[];
+    try {
+      torrents = await api.listTorrents();
+    } catch (err) {
+      // Nothing is touched: tracked state is kept as-is, and the next successful
+      // observation will detect the gap and require fresh evidence.
+      this.setStatus(client.id, { state: 'error', lastAttemptAt: attemptAt, lastError: errorText(err) });
+      log.warn({ client: client.name, err: errorText(err) }, 'Client unavailable; skipping this cycle');
+      return;
+    }
+
+    const existing = new Map(store.listTracked(client.id).map((r) => [`${r.hash}:${r.addedOn}`, r]));
+    const keep = new Set<number>();
+    let failures = 0;
+    const ruleHosts = new Set(rules.filter((r) => r.enabled).flatMap((r) => r.hosts.map((h) => h.toLowerCase())));
+
+    await mapLimit(torrents, CONCURRENCY, async (t) => {
+      const prev = existing.get(`${t.hash}:${t.addedOn}`) ?? null;
+      try {
+        const id = await this.processTorrent(client, api, t, prev, rules, ruleHosts, settings);
+        if (id !== null) keep.add(id);
+      } catch (err) {
+        failures++;
+        if (prev) keep.add(prev.id);
+        log.warn({ client: client.name, torrent: t.name, err: errorText(err) }, 'Could not evaluate torrent; leaving its state unchanged');
+      }
+    });
+
+    // Tracked torrents that are gone (removed externally, re-added under a new
+    // identity, or now excluded) are forgotten. History is kept.
+    for (const row of existing.values()) {
+      if (keep.has(row.id)) continue;
+      store.deleteTracked(row.id);
+      log.info({ client: client.name, torrent: row.name }, 'Torrent is no longer present or managed; dropped its lifecycle record');
+    }
+
+    this.setStatus(client.id, {
+      state: 'ok',
+      lastAttemptAt: attemptAt,
+      lastSuccessAt: this.now(),
+      lastError: null,
+      torrentCount: torrents.length,
+      failedTorrents: failures,
+    });
+  }
+
+  // ---- per-torrent ----
+
+  /** Returns the id of the tracked row to keep, or null if the torrent is not managed. */
+  private async processTorrent(
+    client: ClientRecord,
+    api: TorrentClient,
+    t: TorrentInfo,
+    prev: TrackedTorrent | null,
+    rules: RuleConfig[],
+    ruleHosts: Set<string>,
+    settings: Settings,
+  ): Promise<number | null> {
+    const { store } = this.deps;
+    const now = this.now();
+    if (!passesFilters(client, t)) return null;
+
+    if (prev?.completedAt != null) return prev.id; // cleanup already performed: never repeat it
+
+    const complete = isComplete(t);
+    if (!prev && !complete) return null;
+    // Cheap pre-filter: skip tracker lookups for torrents using a tracker no rule covers.
+    if (!prev && t.trackerHost && !ruleHosts.has(t.trackerHost)) return null;
+
+    const trackers = await api.getTrackers(t.hash);
+    const hosts = [...new Set([...trackers.map((x) => x.host), t.trackerHost].filter((h): h is string => !!h))];
+    const match = matchRule(rules, hosts);
+    if (match.kind === 'none') return null;
+
+    const base = {
+      clientId: client.id,
+      hash: t.hash,
+      addedOn: t.addedOn,
+      name: t.name,
+      trackerHost: t.trackerHost ?? hosts[0] ?? null,
+      category: t.category,
+      torrentState: t.state,
+      ratio: effectiveRatio(t),
+      seedingSeconds: t.seedingSeconds,
+      countdownSeconds: t.reannounceSeconds,
+      completedAt: null,
+      firstSeenAt: prev?.firstSeenAt ?? now,
+      lastObservedAt: now,
+    };
+
+    if (match.kind === 'ambiguous') {
+      const row = store.saveTracked({
+        ...base,
+        ruleId: null,
+        ruleName: null,
+        requiredRatio: null,
+        requiredSeedSeconds: null,
+        graceSeconds: null,
+        action: null,
+        state: 'BLOCKED',
+        reason: 'This torrent matches more than one tracker rule, so Announcarr will not act on it.',
+        blockedReason: `Ambiguous rules: ${match.ruleNames.join(', ')}`,
+        eligibility: null,
+        evidence: prev?.evidence ?? { lastAt: null, lastCountdown: null, announceSeenAt: null, announceSeenCountdown: null, confirmations: 0, note: null },
+        dryRunLogged: false,
+        cleanupAttempts: 0,
+        nextAttemptAt: null,
+      });
+      return row.id;
+    }
+
+    const rule = match.rule;
+    const obs = await this.observe(api, t, trackers, rule, now);
+    base.countdownSeconds = obs.countdownSeconds;
+    const maxGapMs = settings.pollIntervalSeconds * 2500;
+    const tracking = this.applyGuards(evaluate(prev ? toTracking(prev) : null, obs, rule, { maxGapMs }), rule, client, settings);
+
+    const row = store.saveTracked({
+      ...base,
+      ruleId: rule.id,
+      ruleName: rule.name,
+      requiredRatio: rule.minRatio,
+      requiredSeedSeconds: rule.minSeedSeconds,
+      graceSeconds: rule.graceSeconds,
+      action: rule.action,
+      state: tracking.state,
+      reason: tracking.reason,
+      blockedReason: tracking.blockedReason,
+      eligibility: tracking.eligibility,
+      evidence: tracking.evidence,
+      dryRunLogged: tracking.state === 'READY' ? (prev?.dryRunLogged ?? false) : false,
+      cleanupAttempts: tracking.state === 'READY' ? (prev?.cleanupAttempts ?? 0) : 0,
+      nextAttemptAt: tracking.state === 'READY' ? (prev?.nextAttemptAt ?? null) : null,
+    });
+
+    if (tracking.state === 'READY') await this.attemptCleanup(client, api, row, rule);
+    return row.id;
+  }
+
+  private async observe(api: TorrentClient, t: TorrentInfo, trackers: TrackerInfo[], rule: RuleConfig, now: number): Promise<Observation> {
+    let countdown = t.reannounceSeconds;
+    if (countdown === null && isComplete(t)) countdown = await api.getReannounceSeconds(t.hash);
+    return {
+      now,
+      complete: isComplete(t),
+      active: ACTIVE_STATES.has(t.state),
+      torrentState: t.state,
+      ratio: effectiveRatio(t),
+      seedingSeconds: t.seedingSeconds,
+      countdownSeconds: countdown,
+      tracker: trackerHealth(t, trackers, rule),
+    };
+  }
+
+  /** Safeguards that depend on settings and client scope, applied to every READY result. */
+  private applyGuards(tracking: Tracking, rule: RuleConfig, client: ClientRecord, settings: Settings): Tracking {
+    if (tracking.state !== 'READY' || rule.action !== 'remove_with_files') return tracking;
+    if (!settings.allowDeleteFiles) {
+      return { ...tracking, state: 'BLOCKED', blockedReason: 'The rule deletes downloaded files, but file deletion is not enabled in Settings.' };
+    }
+    if (client.includeCategories.length === 0 && client.includeTags.length === 0) {
+      return {
+        ...tracking,
+        state: 'BLOCKED',
+        blockedReason:
+          'Deleting files requires this client to have an include category or tag (for example the Sonarr/Radarr post-import category), so downloads that have not been imported are never deleted.',
+      };
+    }
+    return tracking;
+  }
+
+  // ---- cleanup ----
+
+  private async attemptCleanup(client: ClientRecord, api: TorrentClient, row: TrackedTorrent, rule: RuleConfig): Promise<void> {
+    const { store, log } = this.deps;
+    const settings = store.getSettings(); // re-read: dry-run may have just been switched
+    const record = (result: 'success' | 'failed' | 'dry-run', error: string | null, action: CleanupAction) =>
+      store.addHistory({
+        at: this.now(),
+        clientId: client.id,
+        clientName: client.name,
+        torrentName: row.name,
+        hash: row.hash,
+        trackerHost: row.trackerHost,
+        ruleName: row.ruleName,
+        ratio: row.ratio,
+        seedingSeconds: row.seedingSeconds,
+        eligibilityReason: row.eligibility?.reason ?? null,
+        evidence: row.evidence,
+        action,
+        dryRun: result === 'dry-run',
+        result,
+        error,
+      });
+
+    if (settings.dryRun) {
+      if (!row.dryRunLogged) {
+        record('dry-run', null, rule.action);
+        store.saveTracked({ ...row, dryRunLogged: true });
+        log.info({ client: client.name, torrent: row.name, action: rule.action }, 'Dry run: would clean up torrent');
+      }
+      return;
+    }
+    if (row.nextAttemptAt !== null && this.now() < row.nextAttemptAt) return;
+
+    // Revalidate against the live client immediately before acting.
+    const live = await api.getTorrent(row.hash);
+    if (!live || live.addedOn !== row.addedOn || !passesFilters(client, live)) {
+      log.info({ client: client.name, torrent: row.name }, 'Torrent changed or disappeared before cleanup; not acting');
+      return;
+    }
+    const trackers = await api.getTrackers(row.hash);
+    const obs = await this.observe(api, live, trackers, rule, this.now());
+    const recheck = this.applyGuards(
+      evaluate(toTracking(row), obs, rule, { maxGapMs: settings.pollIntervalSeconds * 2500 }),
+      rule,
+      client,
+      settings,
+    );
+    if (recheck.state !== 'READY') {
+      store.saveTracked({
+        ...row,
+        state: recheck.state,
+        reason: recheck.reason,
+        blockedReason: recheck.blockedReason,
+        evidence: recheck.evidence,
+        eligibility: recheck.eligibility,
+        dryRunLogged: false,
+      });
+      log.info({ client: client.name, torrent: row.name, state: recheck.state }, 'Revalidation before cleanup did not confirm readiness; not acting');
+      return;
+    }
+
+    try {
+      if (rule.action === 'stop') await api.stop(row.hash);
+      else await api.remove(row.hash, rule.action === 'remove_with_files');
+    } catch (err) {
+      const attempts = row.cleanupAttempts + 1;
+      const delay = Math.min(MAX_BACKOFF_MS, 60_000 * 2 ** (attempts - 1));
+      store.saveTracked({ ...row, cleanupAttempts: attempts, nextAttemptAt: this.now() + delay });
+      record('failed', errorText(err), rule.action);
+      log.error({ client: client.name, torrent: row.name, action: rule.action, err: errorText(err), retryInSeconds: delay / 1000 }, 'Cleanup failed; will retry');
+      return;
+    }
+    store.saveTracked({
+      ...row,
+      state: 'COMPLETED',
+      reason: `Cleanup performed (${rule.action}).`,
+      blockedReason: null,
+      completedAt: this.now(),
+      nextAttemptAt: null,
+    });
+    record('success', null, rule.action);
+    log.info({ client: client.name, torrent: row.name, action: rule.action }, 'Cleanup performed');
+  }
+}
+
+/** Health of the tracker currently in use, restricted to hosts covered by the rule. */
+export function trackerHealth(t: Pick<TorrentInfo, 'trackerHost'>, trackers: TrackerInfo[], rule: RuleConfig): TrackerHealth {
+  if (!t.trackerHost) return { healthy: false, status: 'none', problem: 'The client reports no working tracker.' };
+  if (!rule.hosts.some((h) => h.toLowerCase() === t.trackerHost)) {
+    return { healthy: false, status: 'other', problem: 'The tracker currently in use is not covered by the matching rule.' };
+  }
+  const entries = trackers.filter((x) => x.host === t.trackerHost);
+  if (entries.length === 0) return { healthy: false, status: 'unknown', problem: 'The tracker list does not include the active tracker.' };
+  const assessed = entries.map((e) => assessTracker(e.status, e.message));
+  const bad = assessed.find((a) => !a.healthy && a.status === 'not_working');
+  const good = assessed.find((a) => a.healthy);
+  if (good && !bad) return good;
+  return bad ?? assessed[0]!;
+}

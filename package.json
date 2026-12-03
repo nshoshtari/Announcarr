@@ -1,0 +1,25 @@
+{
+  "name": "announcarr",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "npm run dev -w @announcarr/server",
+    "dev:web": "npm run dev -w @announcarr/web",
+    "build": "npm run build -w @announcarr/web && npm run build -w @announcarr/server",
+    "start": "npm run build && npm run start:prod",
+    "start:prod": "npm run start -w @announcarr/server",
+    "test": "npm run test -w @announcarr/server",
+    "typecheck": "npm run typecheck -w @announcarr/server && npm run typecheck -w @announcarr/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
+  }
+}

@@ -1,0 +1,15 @@
+services:
+  announcarr:
+    image: ghcr.io/OWNER/announcarr:latest   # replace OWNER, or use `build: .`
+    container_name: announcarr
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      - PORT=8787
+      - LOG_LEVEL=info
+      # Optional initial administrator. If omitted, a setup token is printed to `docker logs announcarr`.
+      # - ANNOUNCARR_USERNAME=admin
+      # - ANNOUNCARR_PASSWORD=change-me-to-something-long
+    volumes:
+      - ./config:/config   # must be writable by uid 1000 (the container's non-root user)
