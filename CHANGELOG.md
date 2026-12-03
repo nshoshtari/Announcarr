@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/nshoshtari/Announcarr/compare/v0.2.0...v0.3.0) (2026-12-03)
+
+
+### Features
+
+* add an ANNOUNCE_OBSERVED state once a scheduled announce has been seen ([076603f](https://github.com/nshoshtari/Announcarr/commit/076603fb5e5a61f3dac2531e03f5f1377fd416f3))
+* Enhance torrent row with status checklist and live countdowns ([fb9cb5d](https://github.com/nshoshtari/Announcarr/commit/fb9cb5d52515ac2e4502f81c89a3546881902eda))
+* **ui:** show a status checklist when a torrent row is expanded ([c287592](https://github.com/nshoshtari/Announcarr/commit/c28759277f95128f8257daf316291298f874a775))
+
+
+### Bug Fixes
+
+* **ui:** show expected times with a live countdown in the checklist ([04b0001](https://github.com/nshoshtari/Announcarr/commit/04b00015a3887f7b3bd37437ba78f0a4e1d15e2c))
+
 ## [0.2.0](https://github.com/nshoshtari/Announcarr/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
