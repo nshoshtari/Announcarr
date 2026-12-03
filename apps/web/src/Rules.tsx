@@ -107,7 +107,7 @@ export function RulesPage() {
             {form.action === 'remove_with_files' && (
               <p className="note error">
                 Destructive. Files are only deleted if “Allow deleting downloaded files” is enabled in Settings and the client has an include category or tag
-                (e.g. your Sonarr/Radarr post-import category), so unimported downloads are protected.
+                (e.g. your Sonarr/Radarr post-import category), so unimported downloads are protected, unless that client has explicitly opted out of this requirement.
                 {settings && !settings.allowDeleteFiles && ' It is currently disabled, so matching torrents will be blocked.'}
               </p>
             )}

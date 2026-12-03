@@ -18,7 +18,7 @@
   logged, returned or put in history. Tracker messages are stored with URLs and long tokens redacted.
 
 ## Destructive operations
-- Dry-run is on by default. File deletion is off by default and additionally requires a rule action, a global opt-in and an include filter on the client.
+- Dry-run is on by default. File deletion is off by default and additionally requires a rule action, a global opt-in and an include filter on the client (the include-filter requirement can be waived per client with an explicit, off-by-default opt-out).
 - Torrents without a matching rule are never modified; ambiguous matches block.
 - Deleted files cannot be recovered. Hardlinks created by Sonarr/Radarr survive only if the import already happened.
 

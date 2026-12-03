@@ -343,12 +343,12 @@ export class Poller {
     if (!settings.allowDeleteFiles) {
       return { ...tracking, state: 'BLOCKED', blockedReason: 'The rule deletes downloaded files, but file deletion is not enabled in Settings.' };
     }
-    if (client.includeCategories.length === 0 && client.includeTags.length === 0) {
+    if (client.includeCategories.length === 0 && client.includeTags.length === 0 && !client.allowUnscopedDeletion) {
       return {
         ...tracking,
         state: 'BLOCKED',
         blockedReason:
-          'Deleting files requires this client to have an include category or tag (for example the Sonarr/Radarr post-import category), so downloads that have not been imported are never deleted.',
+          'Deleting files requires this client to have an include category or tag (for example the Sonarr/Radarr post-import category), so downloads that have not been imported are never deleted. You can turn this safeguard off for the client in Clients → Edit.',
       };
     }
     return tracking;

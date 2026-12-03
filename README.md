@@ -92,7 +92,9 @@ Everything else is configured in the web UI and stored in SQLite.
 - **Deleting files is off by default** and needs (a) *Allow deleting downloaded files* in Settings, (b) a rule using that action, and
   (c) the client to have an **include category or tag**. (c) exists for Sonarr/Radarr: configure their *post-import category* in the
   download client and include only that category, so downloads that have not been imported are never deleted. A rule asking for file
-  deletion without these is `BLOCKED`, never silently downgraded.
+  deletion without these is `BLOCKED`, never silently downgraded. If nothing needs to import or copy the files first (e.g. a seedbox
+  without Sonarr/Radarr), you can switch off requirement (c) per client with *Allow file deletion without an include category or tag*
+  in Clients → Edit. Requirements (a) and (b) always apply.
 - Use *Exclude categories/tags* per client to protect torrents (e.g. a `keep` tag).
 - Cleanup is idempotent: a `COMPLETED` torrent is never acted on again, failures are retried with exponential backoff (1 min → 1 h) and logged to History.
 - Torrent identity is *(client, info hash, added-on time)*, so a torrent removed and re-added starts over, and the same hash on two clients is tracked separately.

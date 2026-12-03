@@ -37,6 +37,8 @@ export interface ClientRecord {
   url: string;
   username: string;
   authMode: AuthMode;
+  /** Opt-out of the rule that file deletion needs an include category/tag on this client. */
+  allowUnscopedDeletion: boolean;
   enabled: boolean;
   includeCategories: string[];
   excludeCategories: string[];
@@ -51,6 +53,7 @@ export interface ClientInput {
   /** Omit on update to keep the stored password. */
   password?: string;
   authMode?: AuthMode;
+  allowUnscopedDeletion?: boolean;
   /** Omit on update to keep the stored key. */
   apiKey?: string;
   enabled: boolean;
@@ -150,6 +153,7 @@ export class Store {
       url: String(r.url),
       username: String(r.username),
       authMode: String(r.auth_mode) as AuthMode,
+      allowUnscopedDeletion: r.allow_unscoped_deletion === 1,
       enabled: r.enabled === 1,
       includeCategories: arr(r.include_categories),
       excludeCategories: arr(r.exclude_categories),
@@ -181,8 +185,8 @@ export class Store {
   createClient(input: ClientInput): ClientRecord {
     const res = this.db
       .prepare(
-        `INSERT INTO clients (name, url, username, password_enc, api_key_enc, auth_mode, enabled, include_categories, exclude_categories, include_tags, exclude_tags, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO clients (name, url, username, password_enc, api_key_enc, auth_mode, allow_unscoped_deletion, enabled, include_categories, exclude_categories, include_tags, exclude_tags, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.name,
@@ -191,6 +195,7 @@ export class Store {
         this.secrets.encrypt(input.authMode === 'apiKey' ? '' : (input.password ?? '')),
         input.authMode === 'apiKey' && input.apiKey ? this.secrets.encrypt(input.apiKey) : '',
         input.authMode ?? 'password',
+        input.allowUnscopedDeletion ? 1 : 0,
         input.enabled ? 1 : 0,
         json(input.includeCategories),
         json(input.excludeCategories),
@@ -218,7 +223,7 @@ export class Store {
         json(input.excludeTags),
         id,
       );
-    this.db.prepare('UPDATE clients SET auth_mode = ? WHERE id = ?').run(input.authMode ?? 'password', id);
+    this.db.prepare('UPDATE clients SET auth_mode = ?, allow_unscoped_deletion = ? WHERE id = ?').run(input.authMode ?? 'password', input.allowUnscopedDeletion ? 1 : 0, id);
     if (input.authMode !== 'apiKey') {
       this.db.prepare("UPDATE clients SET api_key_enc = '' WHERE id = ?").run(id);
     } else if (input.authMode === 'apiKey' && input.apiKey) {

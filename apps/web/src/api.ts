@@ -84,6 +84,7 @@ export interface Client {
   url: string;
   username: string;
   authMode: 'password' | 'apiKey' | 'basic';
+  allowUnscopedDeletion: boolean;
   enabled: boolean;
   includeCategories: string[];
   excludeCategories: string[];
