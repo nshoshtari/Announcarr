@@ -12,7 +12,7 @@
  * grace period on top.
  */
 
-export type LifecycleState = 'SEEDING' | 'AWAITING_ANNOUNCE' | 'READY' | 'COMPLETED' | 'BLOCKED';
+export type LifecycleState = 'SEEDING' | 'AWAITING_ANNOUNCE' | 'ANNOUNCE_OBSERVED' | 'READY' | 'COMPLETED' | 'BLOCKED';
 export type CleanupAction = 'stop' | 'remove' | 'remove_with_files';
 
 /** qBittorrent states in which a torrent is really announcing to its trackers. */
@@ -167,8 +167,10 @@ export function evaluate(prev: Tracking | null, obs: Observation, rule: RuleConf
   const eligibleSince = `Eligible locally (${eligibility.reason}).`;
   const prevEvidence = prev?.eligibility ? prev.evidence : emptyEvidence();
 
+  // Once a scheduled announce has been observed, the torrent is no longer "awaiting" one:
+  // it is confirming and waiting out the grace period.
   const awaiting = (evidence: Evidence, detail: string): Tracking => ({
-    state: 'AWAITING_ANNOUNCE',
+    state: evidence.announceSeenAt !== null ? 'ANNOUNCE_OBSERVED' : 'AWAITING_ANNOUNCE',
     reason: `${eligibleSince} ${detail}`,
     blockedReason: null,
     eligibility,

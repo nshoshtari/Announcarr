@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { type Activity as ActivityData, type ChecklistStep, type Torrent, type TorrentDetail } from './api';
 import { ErrorNote, LIMITATION, PageHead, StateBadge } from './components';
-import { ACTION_LABEL, ago, dateTime, duration, ratio } from './format';
+import { ACTION_LABEL, STATE_LABEL, ago, dateTime, duration, ratio } from './format';
 import { usePoll, useNow } from './hooks';
 import { ColumnPicker, useColumns, type Col } from './columns';
 
@@ -39,7 +39,7 @@ export function ActivityPage() {
     { id: 'reqTime', label: 'Req. time', numeric: true, sortValue: (t) => t.requiredSeedSeconds ?? -1, render: (t) => duration(t.requiredSeedSeconds) },
     { id: 'next', label: 'Next announce', numeric: true, sortValue: (t) => t.countdownSeconds ?? Number.MAX_SAFE_INTEGER, render: countdown },
     { id: 'state', label: 'State', sortValue: (t) => t.state, render: (t) => <StateBadge state={t.state} /> },
-    { id: 'reason', label: 'Eligibility / blocked reason', className: 'reason', render: (t) => t.blockedReason ?? t.eligibleReason ?? '—' },
+    { id: 'reason', label: 'Eligibility / blocked reason', className: 'reason', render: (t) => t.blockedReason ?? (t.state === 'AWAITING_ANNOUNCE' || t.state === 'ANNOUNCE_OBSERVED' || t.state === 'READY' ? t.reason : t.eligibleReason) ?? '—' },
     { id: 'seen', label: 'Last observed', defaultHidden: true, sortValue: (t) => t.lastObservedAt, render: (t) => ago(t.lastObservedAt, now) },
   ];
   const columns = useColumns('activity', cols);
@@ -70,6 +70,7 @@ export function ActivityPage() {
       <div className="summary">
         <div><b>{s?.seeding ?? 0}</b> Seeding</div>
         <div><b>{s?.awaitingAnnounce ?? 0}</b> Awaiting announce</div>
+        <div><b>{s?.announceObserved ?? 0}</b> Announce observed</div>
         <div><b>{s?.ready ?? 0}</b> Ready</div>
         <div><b>{s?.blocked ?? 0}</b> Blocked</div>
         <div><b>{s?.completed ?? 0}</b> Completed</div>
@@ -78,7 +79,7 @@ export function ActivityPage() {
         <input placeholder="Filter by name, tracker, category" value={text} onChange={(e) => setText(e.target.value)} />
         <select value={state} onChange={(e) => setState(e.target.value)} aria-label="State">
           <option value="">All states</option>
-          {['SEEDING', 'AWAITING_ANNOUNCE', 'READY', 'BLOCKED', 'COMPLETED'].map((x) => <option key={x} value={x}>{x.replace('_', ' ').toLowerCase()}</option>)}
+          {['SEEDING', 'AWAITING_ANNOUNCE', 'ANNOUNCE_OBSERVED', 'READY', 'BLOCKED', 'COMPLETED'].map((x) => <option key={x} value={x}>{STATE_LABEL[x]}</option>)}
         </select>
         <select value={client} onChange={(e) => setClient(e.target.value)} aria-label="Client">
           <option value="">All clients</option>

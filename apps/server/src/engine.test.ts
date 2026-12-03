@@ -81,7 +81,7 @@ describe('eligibility (OR condition)', () => {
 describe('announce observation', () => {
   it('becomes READY only after a reset, a confirming observation and the grace period', () => {
     const early = run([[0, 3000], [60, 20], [120, 3600]]);
-    expect(early.state).toBe('AWAITING_ANNOUNCE');
+    expect(early.state).toBe('ANNOUNCE_OBSERVED');
     expect(early.evidence.announceSeenAt).not.toBeNull();
     expect(run([[0, 3000], [60, 20], [120, 3600], [180, 3540]]).state).toBe('READY');
   });
@@ -94,7 +94,7 @@ describe('announce observation', () => {
       for (let s = 180; s <= until; s += 60) pts.push([s, 3600 - (s - 120)]);
       return pts;
     };
-    expect(run([...base, ...steady(660)], g).state).toBe('AWAITING_ANNOUNCE'); // 540s after the announce
+    expect(run([...base, ...steady(660)], g).state).toBe('ANNOUNCE_OBSERVED'); // 540s after the announce
     expect(run([...base, ...steady(720)], g).state).toBe('READY'); // 600s after the announce
   });
 
@@ -108,7 +108,7 @@ describe('announce observation', () => {
     // Eligible with 5s until the announce; the announce happens before the next poll.
     const t = run([[0, 5], [60, 1790]]);
     expect(t.evidence.announceSeenAt).not.toBeNull();
-    expect(t.state).toBe('AWAITING_ANNOUNCE'); // still needs the confirming observation
+    expect(t.state).toBe('ANNOUNCE_OBSERVED'); // still needs the confirming observation
     expect(run([[0, 5], [60, 1790], [120, 1730]]).state).toBe('READY');
   });
 
@@ -147,7 +147,7 @@ describe('announce observation', () => {
     const t = run([[0, 3000], [60, 20], [120, 3600], [900, 2800]]);
     expect(t.evidence.announceSeenAt).not.toBeNull();
     expect(t.evidence.confirmations).toBe(0);
-    expect(t.state).toBe('AWAITING_ANNOUNCE');
+    expect(t.state).toBe('ANNOUNCE_OBSERVED');
     expect(run([[0, 3000], [60, 20], [120, 3600], [900, 2800], [960, 2740]]).state).toBe('READY');
   });
 

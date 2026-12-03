@@ -1,4 +1,4 @@
-export type LifecycleState = 'SEEDING' | 'AWAITING_ANNOUNCE' | 'READY' | 'COMPLETED' | 'BLOCKED';
+export type LifecycleState = 'SEEDING' | 'AWAITING_ANNOUNCE' | 'ANNOUNCE_OBSERVED' | 'READY' | 'COMPLETED' | 'BLOCKED';
 export type CleanupAction = 'stop' | 'remove' | 'remove_with_files';
 
 export interface Torrent {
@@ -57,7 +57,7 @@ export interface TorrentDetail extends Torrent {
 export interface Activity {
   dryRun: boolean;
   lastPollCompletedAt: number | null;
-  summary: { seeding: number; awaitingAnnounce: number; ready: number; blocked: number; completed: number };
+  summary: { seeding: number; awaitingAnnounce: number; announceObserved: number; ready: number; blocked: number; completed: number };
   torrents: Torrent[];
 }
 

@@ -23,6 +23,7 @@ export function ago(ms: number | null | undefined, now = Date.now()): string {
 export const STATE_LABEL: Record<string, string> = {
   SEEDING: 'Seeding',
   AWAITING_ANNOUNCE: 'Awaiting announce',
+  ANNOUNCE_OBSERVED: 'Announce observed',
   READY: 'Ready',
   COMPLETED: 'Completed',
   BLOCKED: 'Blocked',

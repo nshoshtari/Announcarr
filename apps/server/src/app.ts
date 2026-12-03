@@ -315,7 +315,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return {
       dryRun: store.getSettings().dryRun,
       lastPollCompletedAt: poller.lastPollCompletedAt,
-      summary: { seeding: count('SEEDING'), awaitingAnnounce: count('AWAITING_ANNOUNCE'), ready: count('READY'), blocked: count('BLOCKED'), completed: count('COMPLETED') },
+      summary: { seeding: count('SEEDING'), awaitingAnnounce: count('AWAITING_ANNOUNCE'), announceObserved: count('ANNOUNCE_OBSERVED'), ready: count('READY'), blocked: count('BLOCKED'), completed: count('COMPLETED') },
       torrents: rows.map((r) => torrentDto(r, clients, poller, false)),
     };
   });
