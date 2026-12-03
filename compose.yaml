@@ -1,6 +1,6 @@
 services:
   announcarr:
-    image: ghcr.io/OWNER/announcarr:latest   # replace OWNER, or use `build: .`
+    image: ghcr.io/nshoshtari/announcarr:latest   # replace OWNER, or use `build: .`
     container_name: announcarr
     restart: unless-stopped
     ports:
