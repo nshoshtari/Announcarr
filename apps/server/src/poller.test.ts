@@ -300,6 +300,17 @@ describe('file deletion safeguards', () => {
     expect(s.fake.calls).toEqual([]);
   });
 
+  it('lets a client opt out of the include-filter requirement, but still needs the global opt-in', async () => {
+    const s = setup({ rule: fileRule, client: { allowUnscopedDeletion: true } });
+    s.fake.add(torrent({ ...eligible, reannounceSeconds: 3240 }));
+    await reachReady(s);
+    expect(only(s)[0]!.blockedReason).toContain('not enabled'); // global setting still off
+    expect(s.fake.calls).toEqual([]);
+    s.store.updateSettings({ allowDeleteFiles: true });
+    await s.step(60, { reannounceSeconds: 3480 });
+    expect(s.fake.calls).toEqual(['remove:aaaa:true']);
+  });
+
   it('deletes files only when everything is explicitly enabled', async () => {
     const s = setup({ rule: fileRule, client: { includeCategories: ['tv-imported'] } });
     s.store.updateSettings({ allowDeleteFiles: true });

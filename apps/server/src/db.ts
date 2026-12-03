@@ -102,6 +102,7 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE clients ADD COLUMN api_key_enc TEXT NOT NULL DEFAULT '';`,
   `ALTER TABLE clients ADD COLUMN auth_mode TEXT NOT NULL DEFAULT 'password';
    UPDATE clients SET auth_mode = 'apiKey' WHERE api_key_enc != '';`,
+  `ALTER TABLE clients ADD COLUMN allow_unscoped_deletion INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

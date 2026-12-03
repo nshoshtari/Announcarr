@@ -51,6 +51,7 @@ const clientSchema = z.object({
   password: z.string().max(256).optional(),
   authMode: z.enum(['password', 'apiKey', 'basic']).default('password'),
   apiKey: z.string().trim().max(256).optional(),
+  allowUnscopedDeletion: z.boolean().default(false),
   enabled: z.boolean().default(true),
   includeCategories: list,
   excludeCategories: list,
