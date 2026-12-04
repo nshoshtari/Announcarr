@@ -1,15 +1,19 @@
 services:
   announcarr:
-    image: ghcr.io/nshoshtari/announcarr:latest
- replace OWNER, or use `build: .` container_name: announcarr
- replace OWNER, or use `build: .` restart: unless-stopped
- replace OWNER, or use `build: .` ports:
- replace OWNER, or use `build: .`   - "8787:8787"
- replace OWNER, or use `build: .` environment:
- replace OWNER, or use `build: .`   - PORT=8787
- replace OWNER, or use `build: .`   - LOG_LEVEL=info
- replace OWNER, or use `build: .`   # Optional initial administrator. If omitted, a setup token is printed to `docker logs announcarr`.
- replace OWNER, or use `build: .`   # - ANNOUNCARR_USERNAME=admin
- replace OWNER, or use `build: .`   # - ANNOUNCARR_PASSWORD=change-me-to-something-long
- replace OWNER, or use `build: .` volumes:
- replace OWNER, or use `build: .`   - ./config:/config   # must be writable by uid 1000 (the container's non-root user)
+    image: ghcr.io/nshoshtari/announcarr:latest   # pin a version in production, e.g. :0.3.0
+    container_name: announcarr
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      - PORT=8787
+      - LOG_LEVEL=info
+      # Optional: create the first administrator at startup.
+      # If omitted, a one-time setup token is printed to `docker logs announcarr`.
+      # - ANNOUNCARR_USERNAME=admin
+      # - ANNOUNCARR_PASSWORD=change-me-to-something-long
+    volumes:
+      # Persistent data (database + encryption key). Must be writable by the container user:
+      # uid 1000 by default, or whatever you set with `user:` below.
+      - ./config:/config
+    # user: "1000:1000"
