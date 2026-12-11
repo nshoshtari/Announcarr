@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.4.0](https://github.com/nshoshtari/Announcarr/compare/v0.3.0...v0.4.0) (2026-12-11)
+
+
+### Features
+
+* make rules belong to a client ([bd4543e](https://github.com/nshoshtari/Announcarr/commit/bd4543e0f9768fd2117b5c1fd09cf00be827b815))
+* make rules belong to a client ([74df4e2](https://github.com/nshoshtari/Announcarr/commit/74df4e27069a77ae041f20dcdf353024b9ec8bbc))
+
 ## [0.3.0](https://github.com/nshoshtari/Announcarr/compare/v0.2.0...v0.3.0) (2026-12-03)
 
 
