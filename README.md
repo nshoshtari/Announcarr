@@ -140,11 +140,16 @@ Passwords and API keys are stored encrypted and are never shown again. Announcar
 **Important qBittorrent settings:** disable, or set higher than your rules, qBittorrent's own *share ratio limit* and *seeding time limit* for these
 torrents (Options → BitTorrent). Otherwise qBittorrent may stop or remove them on its own before Announcarr has seen the announce.
 
-### 2. Define tracker rules: *Rules*
+### 2. Define rules: *Rules*
+
+Rules belong to a **client**: the ratio, seeding time, grace and action apply to that client's torrents, so the same tracker can have
+different requirements on different clients. A client can have several rules, each covering its own list of trackers. A client with no
+rule is never modified. (Upgrading from an older version copies your existing rules to every client.)
 
 | Field | Meaning |
 |---|---|
-| Tracker hostnames | Bare hostnames only, e.g. `tracker.example.org`, matched **exactly** (no URLs, ports or wildcards). List every hostname the tracker announces from. |
+| Client | The client this rule applies to. |
+| Trackers | Bare hostnames only, e.g. `tracker.example.org`, matched **exactly** (no URLs, ports or wildcards). List every hostname the tracker announces from. |
 | Minimum ratio | The tracker's per-torrent ratio requirement. |
 | Minimum seeding time | In **hours** (144 h = 6 days; 1440 h = 60 days). Use your tracker's rule for your user class. |
 | Additional grace | Extra wait after an announce is observed, to let the tracker process it. 5 to 10 minutes is a sensible start. |
@@ -236,7 +241,7 @@ Details and the full threat notes are in [docs/SECURITY.md](docs/SECURITY.md).
 | 401 or "web server in front of qBittorrent rejected…" | A reverse proxy asks for its own login. Use *HTTP Basic auth (reverse proxy)*. Also make sure the Host URL includes the sub-path (e.g. `/qbittorrent`). |
 | Blocked: "tracker currently in use is not covered by the matching rule" | The torrent is announcing to a hostname your rule does not list (often an alternate domain). Add it to the rule's hostnames. |
 | Blocked: "did not report an announce countdown" | Your qBittorrent version does not expose the next-announce time, so announces cannot be observed. |
-| Blocked: "matches more than one rule" | Two enabled rules list the same hostname. Remove the overlap. |
+| Blocked: "matches more than one rule" | Two enabled rules on the same client list the same hostname. Remove the overlap. |
 | Blocked: file deletion not enabled / needs include category | See [Cleanup actions](#cleanup-actions-and-safeguards). |
 | Torrent stays in "Awaiting announce" | No scheduled announce has been seen since it became eligible. It may be stopped or queued in qBittorrent, or the poll interval may be very long. Expand the row to see the checklist. |
 | Nothing is ever stopped or removed | Dry-run is still on (the default). Check **History** for "Dry run" entries. |

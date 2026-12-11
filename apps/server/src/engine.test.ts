@@ -14,6 +14,7 @@ import { redactMessage, hostOf } from './qbit.js';
 
 const rule: RuleConfig = {
   id: 1,
+  clientId: 1,
   name: 'TL',
   hosts: ['tracker.example.org'],
   minRatio: 1,

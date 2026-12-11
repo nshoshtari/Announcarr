@@ -61,6 +61,7 @@ const clientSchema = z.object({
 });
 
 const ruleSchema = z.object({
+  clientId: z.number().int().positive(),
   name: z.string().trim().min(1).max(64),
   hosts: z
     .array(hostname)
@@ -377,11 +378,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   // ---- rules ----
-  app.get('/api/rules', async () => store.listRules());
-  app.post('/api/rules', async (req, reply) => reply.code(201).send(store.createRule(ruleSchema.parse(req.body))));
+  const requireClient = (id: number, reply: FastifyReply) =>
+    store.getClient(id) ? true : (reply.code(400).send({ error: 'Choose an existing client for this rule' }), false);
+  app.get('/api/rules', async (req) => {
+    const q = z.object({ clientId: z.coerce.number().int().positive().optional() }).parse(req.query);
+    return store.listRules(q.clientId);
+  });
+  app.post('/api/rules', async (req, reply) => {
+    const input = ruleSchema.parse(req.body);
+    if (!requireClient(input.clientId, reply)) return reply;
+    return reply.code(201).send(store.createRule(input));
+  });
   app.put('/api/rules/:id', async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    const updated = store.updateRule(id, ruleSchema.parse(req.body));
+    const input = ruleSchema.parse(req.body);
+    if (!requireClient(input.clientId, reply)) return reply;
+    const updated = store.updateRule(id, input);
     return updated ?? reply.code(404).send({ error: 'Not found' });
   });
   app.delete('/api/rules/:id', async (req, reply) => {

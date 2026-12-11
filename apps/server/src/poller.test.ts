@@ -119,6 +119,7 @@ describe('lifecycle through the poller', () => {
   it('tolerates a temporary client outage without acting and without blocking other clients', async () => {
     const s = setup();
     const second = s.store.createClient({ name: 'seedbox', url: 'http://seedbox.example', username: 'u', password: 'p', enabled: true, includeCategories: [], excludeCategories: [], includeTags: [], excludeTags: [] });
+    s.store.createRule(ruleInput({ clientId: second.id }));
     const fake2 = new FakeClient();
     s.fakes.set(second.id, fake2);
     s.fake.add(torrent({ ...eligible, reannounceSeconds: 3240 }));
@@ -143,6 +144,7 @@ describe('lifecycle through the poller', () => {
   it('keeps duplicate hashes on separate clients independent', async () => {
     const s = setup();
     const second = s.store.createClient({ name: 'seedbox', url: 'http://seedbox.example', username: 'u', password: 'p', enabled: true, includeCategories: [], excludeCategories: [], includeTags: [], excludeTags: [] });
+    s.store.createRule(ruleInput({ clientId: second.id }));
     const fake2 = new FakeClient();
     s.fakes.set(second.id, fake2);
     s.fake.add(torrent({ ...eligible, reannounceSeconds: 3240 }));
@@ -203,9 +205,34 @@ describe('lifecycle through the poller', () => {
     expect(s.fake.calls).toEqual([]);
   });
 
+  it('keeps rules separate per client, even for the same tracker', async () => {
+    const s = setup({ rule: { minRatio: 1 } });
+    const second = s.store.createClient({ name: 'seedbox', url: 'http://seedbox.example', username: 'u', password: 'p', enabled: true, includeCategories: [], excludeCategories: [], includeTags: [], excludeTags: [] });
+    // Same tracker, but the second client's rule needs a much higher ratio.
+    s.store.createRule(ruleInput({ clientId: second.id, minRatio: 5 }));
+    const fake2 = new FakeClient();
+    s.fakes.set(second.id, fake2);
+    s.fake.add(torrent({ ...eligible, reannounceSeconds: 3240 }));
+    fake2.add(torrent({ ...eligible, reannounceSeconds: 3240 }));
+    await s.step(0);
+    expect(only(s)[0]!.state).toBe('AWAITING_ANNOUNCE');
+    expect(s.store.listTracked(second.id)[0]!.state).toBe('SEEDING');
+  });
+
+  it('never applies one client\'s rule to another client\'s torrents', async () => {
+    const s = setup();
+    const second = s.store.createClient({ name: 'seedbox', url: 'http://seedbox.example', username: 'u', password: 'p', enabled: true, includeCategories: [], excludeCategories: [], includeTags: [], excludeTags: [] });
+    const fake2 = new FakeClient();
+    s.fakes.set(second.id, fake2);
+    fake2.add(torrent({ ...eligible, reannounceSeconds: 3240 })); // second client has no rule of its own
+    await s.step(0);
+    expect(s.store.listTracked(second.id)).toHaveLength(0);
+    expect(fake2.calls).toEqual([]);
+  });
+
   it('blocks torrents that match multiple rules', async () => {
     const s = setup();
-    s.store.createRule(ruleInput({ name: 'Duplicate', hosts: [HOST] }));
+    s.store.createRule(ruleInput({ clientId: s.client.id, name: 'Duplicate', hosts: [HOST] }));
     s.fake.add(torrent({ ...eligible, reannounceSeconds: 3240 }));
     await reachReady(s);
     expect(only(s)[0]!.state).toBe('BLOCKED');

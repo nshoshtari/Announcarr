@@ -104,6 +104,7 @@ export interface Client {
 
 export interface Rule {
   id: number;
+  clientId: number;
   name: string;
   hosts: string[];
   minRatio: number;

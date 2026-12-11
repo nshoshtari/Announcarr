@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { api, type CleanupAction, type Rule, type Settings } from './api';
+import { api, type CleanupAction, type Client, type Rule, type Settings } from './api';
 import { ErrorNote, Field, PageHead } from './components';
 import { ACTION_LABEL, duration, ratio, splitList } from './format';
 import { usePoll } from './hooks';
 
 interface Form {
   id?: number;
+  clientId: string;
   name: string;
   hosts: string;
   minRatio: string;
@@ -16,11 +17,12 @@ interface Form {
 }
 
 const toForm = (r: Rule): Form => ({
-  id: r.id, name: r.name, hosts: r.hosts.join(', '), minRatio: String(r.minRatio), minSeedHours: String(r.minSeedSeconds / 3600),
+  id: r.id, clientId: String(r.clientId), name: r.name, hosts: r.hosts.join(', '), minRatio: String(r.minRatio), minSeedHours: String(r.minSeedSeconds / 3600),
   graceMinutes: String(r.graceSeconds / 60), action: r.action, enabled: r.enabled,
 });
 
 const toBody = (f: Form) => ({
+  clientId: Number(f.clientId),
   name: f.name,
   hosts: splitList(f.hosts.replace(/\s+/g, ',')),
   minRatio: Number(f.minRatio),
@@ -33,11 +35,13 @@ const toBody = (f: Form) => ({
 export function RulesPage() {
   const { data, error, reload } = usePoll<Rule[]>('/api/rules', 0);
   const { data: settings } = usePoll<Settings>('/api/settings', 0);
+  const { data: clients } = usePoll<Client[]>('/api/clients', 0);
+  const clientName = (id: number) => clients?.find((c) => c.id === id)?.name ?? `#${id}`;
   const [form, setForm] = useState<Form | null>(null);
   const [err, setErr] = useState<string>();
   const set = (p: Partial<Form>) => setForm((f) => (f ? { ...f, ...p } : f));
 
-  const blank = (): Form => ({ name: '', hosts: '', minRatio: '1', minSeedHours: '144', graceMinutes: '10', action: settings?.defaultCleanupAction ?? 'stop', enabled: true });
+  const blank = (): Form => ({ clientId: clients?.[0] ? String(clients[0].id) : '', name: '', hosts: '', minRatio: '1', minSeedHours: '144', graceMinutes: '10', action: settings?.defaultCleanupAction ?? 'stop', enabled: true });
 
   async function save() {
     if (!form) return;
@@ -59,19 +63,22 @@ export function RulesPage() {
 
   return (
     <>
-      <PageHead title="Tracker rules">
-        <button className="primary" onClick={() => { setForm(blank()); setErr(undefined); }}>Add rule</button>
+      <PageHead title="Rules">
+        <button className="primary" disabled={!clients?.length} title={clients?.length ? undefined : 'Add a client first'} onClick={() => { setForm(blank()); setErr(undefined); }}>Add rule</button>
       </PageHead>
       <ErrorNote error={error} />
       <p className="muted small">
-        A torrent is eligible when it reaches the ratio <b>or</b> the seeding time. Torrents whose tracker matches no enabled rule are never touched; torrents matching several rules are blocked.
+        Each rule belongs to one client and lists the trackers it covers. A torrent is eligible when it reaches the ratio <b>or</b> the seeding time.
+        Torrents whose tracker matches no enabled rule on their client are never touched; torrents matching several rules on the same client are blocked.
       </p>
+      {clients?.length === 0 && <p className="note">Add a client first. Rules are defined per client.</p>}
       <div className="tablewrap">
         <table>
-          <thead><tr>{['Name', 'Tracker hostnames', 'Min ratio', 'Min seed time', 'Extra grace', 'Action', 'Enabled', ''].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <thead><tr>{['Client', 'Name', 'Trackers', 'Min ratio', 'Min seed time', 'Extra grace', 'Action', 'Enabled', ''].map((h) => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>
             {data?.map((r) => (
               <tr key={r.id}>
+                <td>{clientName(r.clientId)}</td>
                 <td>{r.name}</td>
                 <td>{r.hosts.join(', ')}</td>
                 <td className="num">{ratio(r.minRatio)}</td>
@@ -85,7 +92,7 @@ export function RulesPage() {
                 </td>
               </tr>
             ))}
-            {data?.length === 0 && <tr><td colSpan={8} className="empty">No rules yet. Without a rule, no torrent is ever modified.</td></tr>}
+            {data?.length === 0 && <tr><td colSpan={9} className="empty">No rules yet. Without a rule, no torrent is ever modified.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -94,8 +101,13 @@ export function RulesPage() {
           <h3>{form.id ? `Edit ${form.name}` : 'Add rule'}</h3>
           <ErrorNote error={err} />
           <form className="grid" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+            <Field label="Client" hint="This rule only applies to this client's torrents.">
+              <select required value={form.clientId} onChange={(e) => set({ clientId: e.target.value })}>
+                {clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Field>
             <Field label="Display name"><input required value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-            <Field label="Tracker hostnames" hint="Bare hostnames, comma-separated (e.g. tracker.example.org). Matched exactly."><input required value={form.hosts} onChange={(e) => set({ hosts: e.target.value })} /></Field>
+            <Field label="Trackers" hint="Bare hostnames, comma-separated (e.g. tracker.example.org). Matched exactly."><input required value={form.hosts} onChange={(e) => set({ hosts: e.target.value })} /></Field>
             <Field label="Minimum ratio"><input required type="number" step="0.01" min="0.01" value={form.minRatio} onChange={(e) => set({ minRatio: e.target.value })} /></Field>
             <Field label="Minimum seeding time (hours)"><input required type="number" step="1" min="1" value={form.minSeedHours} onChange={(e) => set({ minSeedHours: e.target.value })} /></Field>
             <Field label="Additional grace (minutes)" hint="Extra wait after an announce has been observed, to let the tracker process it."><input type="number" min="0" value={form.graceMinutes} onChange={(e) => set({ graceMinutes: e.target.value })} /></Field>
