@@ -244,6 +244,7 @@ export class Store {
   private toRule(r: Row): RuleConfig {
     return {
       id: Number(r.id),
+      clientId: Number(r.client_id),
       name: String(r.name),
       hosts: arr(r.hosts),
       minRatio: Number(r.min_ratio),
@@ -254,21 +255,26 @@ export class Store {
     };
   }
 
-  listRules(): RuleConfig[] {
-    return (this.db.prepare('SELECT * FROM rules ORDER BY name').all() as Row[]).map((r) => this.toRule(r));
+  listRules(clientId?: number): RuleConfig[] {
+    const rows = (
+      clientId === undefined
+        ? this.db.prepare('SELECT * FROM rules ORDER BY name').all()
+        : this.db.prepare('SELECT * FROM rules WHERE client_id = ? ORDER BY name').all(clientId)
+    ) as Row[];
+    return rows.map((r) => this.toRule(r));
   }
 
   createRule(input: RuleInput): RuleConfig {
     const res = this.db
-      .prepare('INSERT INTO rules (name, hosts, min_ratio, min_seed_seconds, grace_seconds, action, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0);
+      .prepare('INSERT INTO rules (client_id, name, hosts, min_ratio, min_seed_seconds, grace_seconds, action, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0);
     return { id: Number(res.lastInsertRowid), ...input };
   }
 
   updateRule(id: number, input: RuleInput): RuleConfig | null {
     const res = this.db
-      .prepare('UPDATE rules SET name = ?, hosts = ?, min_ratio = ?, min_seed_seconds = ?, grace_seconds = ?, action = ?, enabled = ? WHERE id = ?')
-      .run(input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, id);
+      .prepare('UPDATE rules SET client_id = ?, name = ?, hosts = ?, min_ratio = ?, min_seed_seconds = ?, grace_seconds = ?, action = ?, enabled = ? WHERE id = ?')
+      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, id);
     return res.changes > 0 ? { id, ...input } : null;
   }
 

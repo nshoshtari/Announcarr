@@ -103,6 +103,14 @@ export const MIGRATIONS: string[] = [
   `ALTER TABLE clients ADD COLUMN auth_mode TEXT NOT NULL DEFAULT 'password';
    UPDATE clients SET auth_mode = 'apiKey' WHERE api_key_enc != '';`,
   `ALTER TABLE clients ADD COLUMN allow_unscoped_deletion INTEGER NOT NULL DEFAULT 0;`,
+  // Rules now belong to a client. Existing (global) rules are copied to every existing client,
+  // so behaviour is unchanged; the global originals are then removed.
+  `ALTER TABLE rules ADD COLUMN client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE;
+   INSERT INTO rules (name, hosts, min_ratio, min_seed_seconds, grace_seconds, action, enabled, client_id)
+     SELECT r.name, r.hosts, r.min_ratio, r.min_seed_seconds, r.grace_seconds, r.action, r.enabled, c.id
+     FROM rules r CROSS JOIN clients c WHERE r.client_id IS NULL;
+   DELETE FROM rules WHERE client_id IS NULL;
+   CREATE INDEX rules_client ON rules (client_id);`,
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

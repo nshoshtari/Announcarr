@@ -133,7 +133,8 @@ export class Poller {
             return;
           }
           try {
-            await this.pollClient(client, rules, settings);
+            // A client only ever uses its own rules.
+            await this.pollClient(client, rules.filter((r) => r.clientId === client.id), settings);
           } catch (err) {
             log.error({ client: client.name, err: errorText(err) }, 'Unexpected failure while polling client');
             this.setStatus(client.id, { state: 'error', lastError: errorText(err) });

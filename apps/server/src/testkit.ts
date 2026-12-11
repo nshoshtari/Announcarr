@@ -96,6 +96,7 @@ export const clientInput = (over: Partial<ClientInput> = {}): ClientInput => ({
 });
 
 export const ruleInput = (over: Partial<RuleInput> = {}): RuleInput => ({
+  clientId: 0,
   name: 'Example',
   hosts: [HOST],
   minRatio: 1,
@@ -111,7 +112,7 @@ export function setup(opts: { dryRun?: boolean; client?: Partial<ClientInput>; r
   const store = new Store(db, Secrets.fromKey(Buffer.alloc(32, 7)));
   store.updateSettings({ dryRun: opts.dryRun ?? false, pollIntervalSeconds: 60 });
   const client = store.createClient(clientInput(opts.client));
-  const rule = store.createRule(ruleInput(opts.rule));
+  const rule = store.createRule(ruleInput({ clientId: client.id, ...opts.rule }));
   const fake = new FakeClient();
   const clock = { t: 1_000_000_000_000 };
   const fakes = new Map<number, FakeClient>([[client.id, fake]]);

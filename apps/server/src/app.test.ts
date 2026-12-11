@@ -112,9 +112,9 @@ describe('safe defaults and credential handling', () => {
   });
 
   it('validates rules: bare hostnames only, positive thresholds', async () => {
-    const { app } = await start();
+    const { app, s } = await start();
     const cookie = await login(app);
-    const base = { name: 'R', minRatio: 1, minSeedSeconds: 3600, graceSeconds: 0, action: 'stop', enabled: true };
+    const base = { clientId: s.client.id, name: 'R', minRatio: 1, minSeedSeconds: 3600, graceSeconds: 0, action: 'stop', enabled: true };
     const post = (hosts: string[], extra = {}) => app!.inject({ method: 'POST', url: '/api/rules', headers: { cookie }, payload: { ...base, hosts, ...extra } });
     expect((await post(['https://tracker.example.org/announce'])).statusCode).toBe(400);
     expect((await post(['tracker.example.org:2710'])).statusCode).toBe(400);
@@ -123,6 +123,9 @@ describe('safe defaults and credential handling', () => {
     const ok = await post(['Tracker.Example.org', 'tracker.example.org']);
     expect(ok.statusCode).toBe(201);
     expect(ok.json().hosts).toEqual(['tracker.example.org']);
+    // A rule must belong to an existing client.
+    expect((await post(['tracker.example.org'], { clientId: 9999 })).statusCode).toBe(400);
+    expect((await post(['tracker.example.org'], { clientId: undefined })).statusCode).toBe(400);
   });
 
   it('does not expose tracker URLs or hashes in the activity list', async () => {

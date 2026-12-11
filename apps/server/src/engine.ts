@@ -23,6 +23,8 @@ export const COUNTDOWN_TOLERANCE_SECONDS = 10;
 
 export interface RuleConfig {
   id: number;
+  /** The client this rule belongs to. A rule only ever applies to that client's torrents. */
+  clientId: number;
   name: string;
   hosts: string[];
   minRatio: number;
