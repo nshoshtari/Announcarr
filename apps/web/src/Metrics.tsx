@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { type Metrics, type MetricsRange } from './api';
+import { type Breakdown, type Metrics, type MetricsRange } from './api';
 import { ErrorNote, PageHead } from './components';
 import { bytes, duration } from './format';
 import { usePoll } from './hooks';
-import { BarChart, LineChart, type Series } from './Charts';
+import { BarChart, Histogram, LineChart, type Series } from './Charts';
 
 const STATE_SERIES: Series[] = [
   { key: 'seeding', label: 'Seeding', color: '#5b8def' },
@@ -19,11 +19,40 @@ const CLEANUP_SERIES: Series[] = [
   { key: 'failed', label: 'Failed', color: '#f0626f' },
 ];
 
+function BreakdownTable({ title, rows, keyLabel }: { title: string; rows: Breakdown[]; keyLabel: string }) {
+  return (
+    <>
+      <h3 className="sectionhead">{title}</h3>
+      <div className="tablewrap">
+        <table>
+          <thead>
+            <tr><th>{keyLabel}</th><th className="num">Removed</th><th className="num">Stopped</th><th className="num">Failed</th><th className="num">Space freed</th><th className="num">Avg. seeded</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td>{r.key}</td><td className="num">{r.removed}</td><td className="num">{r.stopped}</td><td className="num">{r.failed}</td>
+                <td className="num">{bytes(r.bytesFreed)}</td><td className="num">{duration(r.avgSeedSeconds)}</td>
+              </tr>
+            ))}
+            {rows.length === 0 && <tr><td colSpan={6} className="empty">No cleanups in this range.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+const Row = ({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) => (
+  <div className="kvrow" title={hint}><span className="muted">{label}</span><b>{value}</b></div>
+);
+
 export function MetricsPage() {
   const [range, setRange] = useState<MetricsRange>('7d');
   const { data, error } = usePoll<Metrics>(`/api/metrics?range=${range}`, 30000);
   const t = data?.cleanup.totals;
   const cur = data?.current;
+  const waiting = cur ? cur.waitingBytes.awaiting + cur.waitingBytes.observed + cur.waitingBytes.ready : 0;
 
   return (
     <>
@@ -44,10 +73,14 @@ export function MetricsPage() {
             <div><b>{t!.stopped}</b> Stopped</div>
             <div><b>{t!.failed}</b> Failed</div>
             <div><b>{t!.dryRun}</b> Dry-run decisions</div>
+            <div><b>{bytes(waiting)}</b> Waiting to be freed</div>
+            <div><b>{duration(data.cleanup.timeToCleanup.medianSeconds)}</b> Median eligible → cleanup</div>
+            <div><b>{bytes(data.cleanup.uploadedBytes)}</b> Uploaded by removed torrents</div>
             <div><b>{cur!.lastPollDurationMs === null ? '—' : `${cur!.lastPollDurationMs} ms`}</b> Last poll</div>
           </div>
           <p className="muted small">
             Space freed counts only “Remove and delete files”, using the size recorded at removal; entries from before this was recorded count as zero.
+            Timing, over-seeding and upload figures likewise only cover cleanups recorded since they were added.
             Charts for torrent states and client health fill in from when snapshots started (every 5 minutes) and are pruned with history retention.
           </p>
 
@@ -74,12 +107,68 @@ export function MetricsPage() {
             </section>
           </div>
 
+          <div className="cards">
+            <section className="card">
+              <h3>Time from eligible to cleanup</h3>
+              <p className="muted small">How long torrents waited for a confirmed announce after meeting their requirement ({data.cleanup.timeToCleanup.samples} automatic cleanups; manual removals excluded).</p>
+              <Histogram buckets={data.cleanup.timeToCleanup.buckets} color="#35c5f4" />
+            </section>
+            <section className="card">
+              <h3>Over-seeding at cleanup</h3>
+              <p className="muted small">
+                How far past its requirement a torrent was (the higher of its ratio and time multiples). Many far above 1× suggests the rule's requirement can be lowered.
+                Median ratio multiple {data.cleanup.overSeeding.medianRatioMultiple ?? '—'}×, time multiple {data.cleanup.overSeeding.medianTimeMultiple ?? '—'}×.
+              </p>
+              <Histogram buckets={data.cleanup.overSeeding.buckets} color="#e3b341" />
+            </section>
+            <section className="card">
+              <h3>Final ratio of cleaned-up torrents</h3>
+              <Histogram buckets={data.cleanup.finalRatio} color="#5b8def" />
+            </section>
+            <section className="card">
+              <h3>Free disk space on clients</h3>
+              {data.trends.freeBytes.length === 0 ? <p className="muted">Not reported yet. qBittorrent exposes it; it is sampled every 5 minutes.</p> : (
+                <LineChart data={data.trends.freeBytes} series={[{ key: 'bytes', label: 'Free space (all clients)', color: '#4cc38a' }]} since={data.since} now={data.now} bucketMs={data.bucketMs} fmt={bytes} />
+              )}
+            </section>
+            <section className="card">
+              <h3>Space waiting to be freed</h3>
+              <p className="muted small">Size of torrents whose rule deletes files, by where they are in the lifecycle.</p>
+              <Row label="Awaiting announce" value={bytes(cur!.waitingBytes.awaiting)} />
+              <Row label="Announce observed" value={bytes(cur!.waitingBytes.observed)} />
+              <Row label="Ready" value={bytes(cur!.waitingBytes.ready)} />
+              <Row label="Blocked (held up)" value={bytes(cur!.waitingBytes.blocked)} />
+            </section>
+            <section className="card">
+              <h3>Why torrents are blocked</h3>
+              <Histogram buckets={cur!.blocked} color="#f0626f" empty="Nothing is blocked right now." />
+            </section>
+            <section className="card">
+              <h3>Cleanup failures</h3>
+              <Row label="Waiting to retry now" value={cur!.pendingRetry} />
+              <Row label="Succeeded after a retry" value={data.cleanup.failures.retriedThenSucceeded} />
+              <Histogram buckets={data.cleanup.failures.byError} color="#f0626f" empty="No failures in this range." />
+            </section>
+            <section className="card">
+              <h3>Announce detection and safety</h3>
+              <p className="muted small">Counts in the selected range. Rejected resets and gaps are the cases where evidence was deliberately discarded.</p>
+              <Row label="Scheduled announces observed" value={data.lifecycle.announcesObserved} />
+              <Row label="Countdown resets not counted" value={data.lifecycle.resetsRejected} hint="Manual reannounce or client restart" />
+              <Row label="Observation gaps (new baseline)" value={data.lifecycle.gapResets} hint="Missed polls or restarts" />
+              <Row label="Blocked by an unhealthy tracker" value={data.lifecycle.trackerBlocks} />
+              <Row label="Cleanups vetoed on re-check" value={data.lifecycle.revalidationVetoes} hint="Torrent changed or no longer ready just before acting" />
+            </section>
+          </div>
+
+          <BreakdownTable title="By tracker" rows={data.cleanup.byTracker} keyLabel="Tracker" />
+          <BreakdownTable title="By client and rule" rows={data.cleanup.byRule} keyLabel="Client / rule" />
+
           <h3 className="sectionhead">Clients</h3>
           <div className="tablewrap">
             <table>
               <thead>
                 <tr>
-                  <th>Client</th><th>Status</th><th className="num">Torrents</th><th className="num">Uptime</th><th>Last success</th>
+                  <th>Client</th><th>Status</th><th className="num">Free space</th><th className="num">Torrents</th><th className="num">Uptime</th><th>Last success</th>
                   {STATE_SERIES.map((s) => <th key={s.key} className="num">{s.label}</th>)}
                 </tr>
               </thead>
@@ -90,6 +179,7 @@ export function MetricsPage() {
                     <tr key={c.id}>
                       <td>{c.name}</td>
                       <td className={c.state === 'ok' ? 'ok' : c.state === 'error' ? 'error' : 'muted'}>{c.state}</td>
+                      <td className="num">{c.freeBytes === null ? '—' : bytes(c.freeBytes)}</td>
                       <td className="num">{c.torrentCount ?? '—'}</td>
                       <td className="num" title={`${up?.samples ?? 0} samples`}>{up?.uptimePct == null ? '—' : `${up.uptimePct}%`}</td>
                       <td>{c.lastSuccessAt ? `${duration((data.now - c.lastSuccessAt) / 1000)} ago` : 'never'}</td>
@@ -97,7 +187,7 @@ export function MetricsPage() {
                     </tr>
                   );
                 })}
-                {cur!.clients.length === 0 && <tr><td colSpan={11} className="empty">No clients configured.</td></tr>}
+                {cur!.clients.length === 0 && <tr><td colSpan={12} className="empty">No clients configured.</td></tr>}
               </tbody>
             </table>
           </div>

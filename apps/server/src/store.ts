@@ -94,6 +94,8 @@ export interface TrackedTorrent {
   completedAt: number | null;
   firstSeenAt: number;
   lastObservedAt: number;
+  /** Content size as last reported by the client. */
+  sizeBytes: number | null;
 }
 
 export type NewTracked = Omit<TrackedTorrent, 'id'>;
@@ -117,7 +119,14 @@ export interface HistoryEntry {
   error: string | null;
   /** Size of the torrent's content, recorded at cleanup time (null for older entries or dry-runs). */
   sizeBytes: number | null;
+  /** When the torrent first met its requirements locally (null for older entries). */
+  eligibleAt: number | null;
+  requiredRatio: number | null;
+  requiredSeedSeconds: number | null;
+  uploadedBytes: number | null;
 }
+
+export type EventKind = 'announce_observed' | 'reset_rejected' | 'gap_reset' | 'tracker_blocked' | 'revalidation_veto';
 
 export interface Snapshot {
   at: number;
@@ -130,6 +139,8 @@ export interface Snapshot {
   ready: number;
   blocked: number;
   completed: number;
+  /** Free disk space reported by the client (null if unknown). */
+  freeBytes: number | null;
 }
 
 const json = (v: unknown) => JSON.stringify(v);
@@ -329,6 +340,7 @@ export class Store {
       completedAt: num(r.completed_at),
       firstSeenAt: Number(r.first_seen_at),
       lastObservedAt: Number(r.last_observed_at),
+      sizeBytes: num(r.size_bytes),
     };
   }
 
@@ -357,8 +369,8 @@ export class Store {
       .prepare(
         `INSERT INTO torrents (client_id, hash, added_on, name, tracker_host, category, rule_id, rule_name, required_ratio, required_seed_seconds,
            grace_seconds, action, torrent_state, ratio, seeding_seconds, countdown_seconds, state, reason, blocked_reason, eligibility, evidence,
-           dry_run_logged, cleanup_attempts, next_attempt_at, completed_at, first_seen_at, last_observed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           dry_run_logged, cleanup_attempts, next_attempt_at, completed_at, first_seen_at, last_observed_at, size_bytes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(client_id, hash, added_on) DO UPDATE SET
            name = excluded.name, tracker_host = excluded.tracker_host, category = excluded.category, rule_id = excluded.rule_id,
            rule_name = excluded.rule_name, required_ratio = excluded.required_ratio, required_seed_seconds = excluded.required_seed_seconds,
@@ -366,13 +378,13 @@ export class Store {
            seeding_seconds = excluded.seeding_seconds, countdown_seconds = excluded.countdown_seconds, state = excluded.state,
            reason = excluded.reason, blocked_reason = excluded.blocked_reason, eligibility = excluded.eligibility, evidence = excluded.evidence,
            dry_run_logged = excluded.dry_run_logged, cleanup_attempts = excluded.cleanup_attempts, next_attempt_at = excluded.next_attempt_at,
-           completed_at = excluded.completed_at, last_observed_at = excluded.last_observed_at`,
+           completed_at = excluded.completed_at, last_observed_at = excluded.last_observed_at, size_bytes = excluded.size_bytes`,
       )
       .run(
         t.clientId, t.hash, t.addedOn, t.name, t.trackerHost, t.category, t.ruleId, t.ruleName, t.requiredRatio, t.requiredSeedSeconds,
         t.graceSeconds, t.action, t.torrentState, t.ratio, t.seedingSeconds, t.countdownSeconds, t.state, t.reason, t.blockedReason,
         t.eligibility ? json(t.eligibility) : null, json(t.evidence), t.dryRunLogged ? 1 : 0, t.cleanupAttempts, t.nextAttemptAt,
-        t.completedAt, t.firstSeenAt, t.lastObservedAt,
+        t.completedAt, t.firstSeenAt, t.lastObservedAt, t.sizeBytes,
       );
     return this.findTracked(t.clientId, t.hash, t.addedOn)!;
   }
@@ -387,11 +399,13 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO history (at, client_id, client_name, torrent_name, hash, tracker_host, rule_name, ratio, seeding_seconds,
-           eligibility_reason, evidence, action, dry_run, result, error, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           eligibility_reason, evidence, action, dry_run, result, error, size_bytes, eligible_at, required_ratio, required_seed_seconds, uploaded_bytes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         e.at, e.clientId, e.clientName, e.torrentName, e.hash, e.trackerHost, e.ruleName, e.ratio, e.seedingSeconds,
         e.eligibilityReason, e.evidence ? json(e.evidence) : null, e.action, e.dryRun ? 1 : 0, e.result, e.error, e.sizeBytes,
+        e.eligibleAt, e.requiredRatio, e.requiredSeedSeconds, e.uploadedBytes,
       );
   }
 
@@ -425,15 +439,30 @@ export class Store {
       result: String(r.result) as HistoryEntry['result'],
       error: str(r.error),
       sizeBytes: num(r.size_bytes),
+      eligibleAt: num(r.eligible_at),
+      requiredRatio: num(r.required_ratio),
+      requiredSeedSeconds: num(r.required_seed_seconds),
+      uploadedBytes: num(r.uploaded_bytes),
     };
+  }
+
+  // ---- events ----
+
+  addEvent(at: number, clientId: number, kind: EventKind): void {
+    this.db.prepare('INSERT INTO events (at, client_id, kind) VALUES (?, ?, ?)').run(at, clientId, kind);
+  }
+
+  eventCountsSince(since: number): Record<string, number> {
+    const rows = this.db.prepare('SELECT kind, COUNT(*) AS n FROM events WHERE at >= ? GROUP BY kind').all(since) as Row[];
+    return Object.fromEntries(rows.map((r) => [String(r.kind), Number(r.n)]));
   }
 
   // ---- snapshots ----
 
   addSnapshot(s: Snapshot): void {
     this.db
-      .prepare('INSERT INTO snapshots (at, client_id, ok, poll_ms, seeding, awaiting, observed, ready, blocked, completed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(s.at, s.clientId, s.ok ? 1 : 0, s.pollMs, s.seeding, s.awaiting, s.observed, s.ready, s.blocked, s.completed);
+      .prepare('INSERT INTO snapshots (at, client_id, ok, poll_ms, seeding, awaiting, observed, ready, blocked, completed, free_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(s.at, s.clientId, s.ok ? 1 : 0, s.pollMs, s.seeding, s.awaiting, s.observed, s.ready, s.blocked, s.completed, s.freeBytes);
   }
 
   snapshotsSince(since: number): Snapshot[] {
@@ -441,13 +470,14 @@ export class Store {
     return rows.map((r) => ({
       at: Number(r.at), clientId: Number(r.client_id), ok: r.ok === 1, pollMs: num(r.poll_ms),
       seeding: Number(r.seeding), awaiting: Number(r.awaiting), observed: Number(r.observed),
-      ready: Number(r.ready), blocked: Number(r.blocked), completed: Number(r.completed),
+      ready: Number(r.ready), blocked: Number(r.blocked), completed: Number(r.completed), freeBytes: num(r.free_bytes),
     }));
   }
 
   pruneHistory(retentionDays: number, now: number): number {
     if (retentionDays <= 0) return 0;
     this.db.prepare('DELETE FROM snapshots WHERE at < ?').run(now - retentionDays * 86_400_000);
+    this.db.prepare('DELETE FROM events WHERE at < ?').run(now - retentionDays * 86_400_000);
     return Number(this.db.prepare('DELETE FROM history WHERE at < ?').run(now - retentionDays * 86_400_000).changes);
   }
 

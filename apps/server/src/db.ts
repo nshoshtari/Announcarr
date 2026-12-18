@@ -127,6 +127,20 @@ export const MIGRATIONS: string[] = [
      completed INTEGER NOT NULL DEFAULT 0
    );
    CREATE INDEX snapshots_at ON snapshots (at);`,
+  // More metrics: lifecycle context on history, torrent size on tracked rows, client free space, and lifecycle events.
+  `ALTER TABLE history ADD COLUMN eligible_at INTEGER;
+   ALTER TABLE history ADD COLUMN required_ratio REAL;
+   ALTER TABLE history ADD COLUMN required_seed_seconds INTEGER;
+   ALTER TABLE history ADD COLUMN uploaded_bytes INTEGER;
+   ALTER TABLE torrents ADD COLUMN size_bytes INTEGER;
+   ALTER TABLE snapshots ADD COLUMN free_bytes INTEGER;
+   CREATE TABLE events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at INTEGER NOT NULL,
+     client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL
+   );
+   CREATE INDEX events_at ON events (at);`,
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

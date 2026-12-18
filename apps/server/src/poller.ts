@@ -69,6 +69,17 @@ export function passesFilters(client: ClientRecord, t: Pick<TorrentInfo, 'catego
   return true;
 }
 
+/** Lifecycle context recorded with every cleanup, for metrics. `live` is the torrent as just re-read from the client. */
+function cleanupContext(row: TrackedTorrent, live: TorrentInfo | null) {
+  return {
+    sizeBytes: live?.size ?? null,
+    uploadedBytes: live?.uploaded ?? null,
+    eligibleAt: row.eligibility?.at ?? null,
+    requiredRatio: row.requiredRatio,
+    requiredSeedSeconds: row.requiredSeedSeconds,
+  };
+}
+
 function toTracking(row: TrackedTorrent): Tracking {
   return {
     state: row.state === 'COMPLETED' ? 'READY' : row.state,
@@ -204,7 +215,7 @@ export class Poller {
       // Nothing is touched: tracked state is kept as-is, and the next successful
       // observation will detect the gap and require fresh evidence.
       this.setStatus(client.id, { state: 'error', lastAttemptAt: attemptAt, lastError: errorText(err) });
-      this.snapshot(client, false, null);
+      await this.snapshot(client, api, false, null);
       log.warn({ client: client.name, err: errorText(err) }, 'Client unavailable; skipping this cycle');
       return;
     }
@@ -242,20 +253,21 @@ export class Poller {
       torrentCount: torrents.length,
       failedTorrents: failures,
     });
-    this.snapshot(client, true, this.now() - attemptAt);
+    await this.snapshot(client, api, true, this.now() - attemptAt);
   }
 
   /** Records state counts and health for trend charts, at most every few minutes per client. */
-  private snapshot(client: ClientRecord, ok: boolean, pollMs: number | null): void {
+  private async snapshot(client: ClientRecord, api: TorrentClient, ok: boolean, pollMs: number | null): Promise<void> {
     const at = this.now();
     if (at - (this.lastSnapshotAt.get(client.id) ?? 0) < SNAPSHOT_EVERY_MS) return;
     this.lastSnapshotAt.set(client.id, at);
     const count = (state: string, rows: TrackedTorrent[]) => rows.filter((r) => r.state === state).length;
     const rows = ok ? this.deps.store.listTracked(client.id) : [];
+    const freeBytes = ok ? await api.getFreeSpace().catch(() => null) : null;
     this.deps.store.addSnapshot({
       at, clientId: client.id, ok, pollMs,
       seeding: count('SEEDING', rows), awaiting: count('AWAITING_ANNOUNCE', rows), observed: count('ANNOUNCE_OBSERVED', rows),
-      ready: count('READY', rows), blocked: count('BLOCKED', rows), completed: count('COMPLETED', rows),
+      ready: count('READY', rows), blocked: count('BLOCKED', rows), completed: count('COMPLETED', rows), freeBytes,
     });
   }
 
@@ -298,6 +310,7 @@ export class Poller {
       ratio: effectiveRatio(t),
       seedingSeconds: t.seedingSeconds,
       countdownSeconds: t.reannounceSeconds,
+      sizeBytes: t.size,
       completedAt: null,
       firstSeenAt: prev?.firstSeenAt ?? now,
       lastObservedAt: now,
@@ -330,6 +343,8 @@ export class Poller {
     const maxGapMs = settings.pollIntervalSeconds * 2500;
     const tracking = this.applyGuards(evaluate(prev ? toTracking(prev) : null, obs, rule, { maxGapMs }), rule, client, settings);
 
+    this.recordEvents(client, prev, tracking, obs, maxGapMs);
+
     const row = store.saveTracked({
       ...base,
       ruleId: rule.id,
@@ -350,6 +365,21 @@ export class Poller {
 
     if (tracking.state === 'READY') await this.attemptCleanup(client, api, row, rule);
     return row.id;
+  }
+
+  /** Lifecycle events for metrics, derived by comparing the persisted record with the new evaluation. */
+  private recordEvents(client: ClientRecord, prev: TrackedTorrent | null, next: Tracking, obs: Observation, maxGapMs: number): void {
+    const { store } = this.deps;
+    const at = this.now();
+    if (!prev?.eligibility) {
+      if (next.state === 'BLOCKED' && !obs.tracker.healthy && prev?.state !== 'BLOCKED') store.addEvent(at, client.id, 'tracker_blocked');
+      return;
+    }
+    if (prev.evidence.announceSeenAt === null && next.evidence.announceSeenAt !== null) store.addEvent(at, client.id, 'announce_observed');
+    const unexpected = (n: string | null) => n?.startsWith('Announce countdown reset at an unexpected time') ?? false;
+    if (unexpected(next.evidence.note) && next.evidence.note !== prev.evidence.note) store.addEvent(at, client.id, 'reset_rejected');
+    if (prev.evidence.lastAt !== null && at - prev.evidence.lastAt > maxGapMs) store.addEvent(at, client.id, 'gap_reset');
+    if (next.state === 'BLOCKED' && !obs.tracker.healthy && prev.state !== 'BLOCKED') store.addEvent(at, client.id, 'tracker_blocked');
   }
 
   private async observe(api: TorrentClient, t: TorrentInfo, trackers: TrackerInfo[], rule: RuleConfig, now: number): Promise<Observation> {
@@ -418,9 +448,9 @@ export class Poller {
       }
       const api = this.deps.createClient(client);
       const action: CleanupAction = deleteFiles ? 'remove_with_files' : 'remove';
-      let liveSize: number | null = null;
+      let live: TorrentInfo | null = null;
       try {
-        const live = await api.getTorrent(row.hash);
+        live = await api.getTorrent(row.hash);
         if (!live || live.addedOn !== row.addedOn) {
           fail('Torrent changed or is no longer in the client; nothing was removed.');
           continue;
@@ -429,11 +459,10 @@ export class Poller {
           fail('Torrent no longer passes this client\'s category/tag filters; nothing was removed.');
           continue;
         }
-        liveSize = live.size;
         await api.remove(row.hash, deleteFiles);
       } catch (err) {
         const error = errorText(err);
-        this.recordManual(client, row, action, 'failed', error);
+        this.recordManual(client, row, action, 'failed', error, live);
         log.error({ client: client.name, torrent: row.name, action, err: error }, 'Manual removal failed');
         fail(error);
         continue;
@@ -446,14 +475,14 @@ export class Poller {
         completedAt: this.now(),
         nextAttemptAt: null,
       });
-      this.recordManual(client, row, action, 'success', null, liveSize);
+      this.recordManual(client, row, action, 'success', null, live);
       log.info({ client: client.name, torrent: row.name, action }, 'Torrent removed manually');
       results.push({ id, name: row.name, ok: true, error: null });
     }
     return results;
   }
 
-  private recordManual(client: ClientRecord, row: TrackedTorrent, action: CleanupAction, result: 'success' | 'failed', error: string | null, sizeBytes: number | null = null): void {
+  private recordManual(client: ClientRecord, row: TrackedTorrent, action: CleanupAction, result: 'success' | 'failed', error: string | null, live: TorrentInfo | null = null): void {
     this.deps.store.addHistory({
       at: this.now(),
       clientId: client.id,
@@ -470,7 +499,7 @@ export class Poller {
       dryRun: false,
       result,
       error,
-      sizeBytes,
+      ...cleanupContext(row, live),
     });
   }
 
@@ -479,7 +508,7 @@ export class Poller {
   private async attemptCleanup(client: ClientRecord, api: TorrentClient, row: TrackedTorrent, rule: RuleConfig): Promise<void> {
     const { store, log } = this.deps;
     const settings = store.getSettings(); // re-read: dry-run may have just been switched
-    const record = (result: 'success' | 'failed' | 'dry-run', error: string | null, action: CleanupAction, sizeBytes: number | null = null) =>
+    const record = (result: 'success' | 'failed' | 'dry-run', error: string | null, action: CleanupAction, live: TorrentInfo | null = null) =>
       store.addHistory({
         at: this.now(),
         clientId: client.id,
@@ -496,7 +525,7 @@ export class Poller {
         dryRun: result === 'dry-run',
         result,
         error,
-        sizeBytes,
+        ...cleanupContext(row, live),
       });
 
     if (settings.dryRun) {
@@ -512,6 +541,7 @@ export class Poller {
     // Revalidate against the live client immediately before acting.
     const live = await api.getTorrent(row.hash);
     if (!live || live.addedOn !== row.addedOn || !passesFilters(client, live)) {
+      store.addEvent(this.now(), client.id, 'revalidation_veto');
       log.info({ client: client.name, torrent: row.name }, 'Torrent changed or disappeared before cleanup; not acting');
       return;
     }
@@ -533,6 +563,7 @@ export class Poller {
         eligibility: recheck.eligibility,
         dryRunLogged: false,
       });
+      store.addEvent(this.now(), client.id, 'revalidation_veto');
       log.info({ client: client.name, torrent: row.name, state: recheck.state }, 'Revalidation before cleanup did not confirm readiness; not acting');
       return;
     }
@@ -544,7 +575,7 @@ export class Poller {
       const attempts = row.cleanupAttempts + 1;
       const delay = Math.min(MAX_BACKOFF_MS, 60_000 * 2 ** (attempts - 1));
       store.saveTracked({ ...row, cleanupAttempts: attempts, nextAttemptAt: this.now() + delay });
-      record('failed', errorText(err), rule.action);
+      record('failed', errorText(err), rule.action, live);
       log.error({ client: client.name, torrent: row.name, action: rule.action, err: errorText(err), retryInSeconds: delay / 1000 }, 'Cleanup failed; will retry');
       return;
     }
@@ -556,7 +587,7 @@ export class Poller {
       completedAt: this.now(),
       nextAttemptAt: null,
     });
-    record('success', null, rule.action, live.size);
+    record('success', null, rule.action, live);
     log.info({ client: client.name, torrent: row.name, action: rule.action }, 'Cleanup performed');
   }
 }

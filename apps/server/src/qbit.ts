@@ -55,6 +55,8 @@ export interface TorrentClient {
   getReannounceSeconds(hash: string): Promise<number | null>;
   stop(hash: string): Promise<void>;
   remove(hash: string, deleteFiles: boolean): Promise<void>;
+  /** Free disk space on the client's download volume, or null if it is not reported. */
+  getFreeSpace(): Promise<number | null>;
 }
 
 /** An error whose message is safe to log and show in the UI. */
@@ -310,6 +312,13 @@ export class QbitClient implements TorrentClient {
     if (res.status === 404) return null;
     const props = await this.json(res, z.object({ reannounce: z.number().optional() }));
     return props.reannounce !== undefined && props.reannounce >= 0 ? props.reannounce : null;
+  }
+
+  async getFreeSpace(): Promise<number | null> {
+    const res = await this.read('sync/maindata?rid=0');
+    const data = await this.json(res, z.object({ server_state: z.object({ free_space_on_disk: z.number().optional() }).optional() }));
+    const free = data.server_state?.free_space_on_disk;
+    return free !== undefined && free >= 0 ? free : null;
   }
 
   /** qBittorrent 5 renamed pause to stop; fall back for 4.x. Mutations are never auto-retried. */

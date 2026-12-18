@@ -95,3 +95,20 @@ export function LineChart({ data, series, since, now, bucketMs, fmt = (n) => Str
     </div>
   );
 }
+
+/** Horizontal bars for a handful of categories or value ranges. */
+export function Histogram({ buckets, color = '#5b8def', empty = 'No data in this range.' }: { buckets: Array<{ label: string; count: number }>; color?: string; empty?: string }) {
+  const max = Math.max(0, ...buckets.map((b) => b.count));
+  if (max === 0) return <p className="muted">{empty}</p>;
+  return (
+    <div className="hist">
+      {buckets.map((b) => (
+        <div key={b.label} className="histrow">
+          <span className="histlabel" title={b.label}>{b.label}</span>
+          <span className="histbar"><i style={{ width: `${(b.count / max) * 100}%`, background: color }} /></span>
+          <span className="histcount">{b.count}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
