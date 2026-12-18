@@ -46,8 +46,10 @@ export interface ManualRemoveResult {
   error: string | null;
 }
 
+export const MANUAL_RULE_NAME = 'Manual removal';
 const CONCURRENCY = 4;
 const MAX_BACKOFF_MS = 3_600_000;
+const SNAPSHOT_EVERY_MS = 300_000;
 
 const errorText = (err: unknown) => (err instanceof ClientError ? err.message : err instanceof Error ? err.message : 'Unexpected error');
 
@@ -87,6 +89,8 @@ export class Poller {
   lastPollStartedAt: number | null = null;
   lastPollCompletedAt: number | null = null;
   lastPollError: string | null = null;
+  lastPollDurationMs: number | null = null;
+  private readonly lastSnapshotAt = new Map<number, number>();
   private readonly now: () => number;
 
   constructor(private readonly deps: PollerDeps) {
@@ -124,7 +128,8 @@ export class Poller {
   async pollOnce(): Promise<boolean> {
     if (this.running) return false;
     this.running = true;
-    this.lastPollStartedAt = this.now();
+    const startedAt = this.now();
+    this.lastPollStartedAt = startedAt;
     try {
       const { store, log } = this.deps;
       const settings = store.getSettings();
@@ -157,6 +162,7 @@ export class Poller {
       return true;
     } finally {
       this.lastPollCompletedAt = this.now();
+      this.lastPollDurationMs = this.lastPollCompletedAt - startedAt;
       this.running = false;
     }
   }
@@ -198,6 +204,7 @@ export class Poller {
       // Nothing is touched: tracked state is kept as-is, and the next successful
       // observation will detect the gap and require fresh evidence.
       this.setStatus(client.id, { state: 'error', lastAttemptAt: attemptAt, lastError: errorText(err) });
+      this.snapshot(client, false, null);
       log.warn({ client: client.name, err: errorText(err) }, 'Client unavailable; skipping this cycle');
       return;
     }
@@ -234,6 +241,21 @@ export class Poller {
       lastError: null,
       torrentCount: torrents.length,
       failedTorrents: failures,
+    });
+    this.snapshot(client, true, this.now() - attemptAt);
+  }
+
+  /** Records state counts and health for trend charts, at most every few minutes per client. */
+  private snapshot(client: ClientRecord, ok: boolean, pollMs: number | null): void {
+    const at = this.now();
+    if (at - (this.lastSnapshotAt.get(client.id) ?? 0) < SNAPSHOT_EVERY_MS) return;
+    this.lastSnapshotAt.set(client.id, at);
+    const count = (state: string, rows: TrackedTorrent[]) => rows.filter((r) => r.state === state).length;
+    const rows = ok ? this.deps.store.listTracked(client.id) : [];
+    this.deps.store.addSnapshot({
+      at, clientId: client.id, ok, pollMs,
+      seeding: count('SEEDING', rows), awaiting: count('AWAITING_ANNOUNCE', rows), observed: count('ANNOUNCE_OBSERVED', rows),
+      ready: count('READY', rows), blocked: count('BLOCKED', rows), completed: count('COMPLETED', rows),
     });
   }
 
@@ -396,6 +418,7 @@ export class Poller {
       }
       const api = this.deps.createClient(client);
       const action: CleanupAction = deleteFiles ? 'remove_with_files' : 'remove';
+      let liveSize: number | null = null;
       try {
         const live = await api.getTorrent(row.hash);
         if (!live || live.addedOn !== row.addedOn) {
@@ -406,6 +429,7 @@ export class Poller {
           fail('Torrent no longer passes this client\'s category/tag filters; nothing was removed.');
           continue;
         }
+        liveSize = live.size;
         await api.remove(row.hash, deleteFiles);
       } catch (err) {
         const error = errorText(err);
@@ -422,14 +446,14 @@ export class Poller {
         completedAt: this.now(),
         nextAttemptAt: null,
       });
-      this.recordManual(client, row, action, 'success', null);
+      this.recordManual(client, row, action, 'success', null, liveSize);
       log.info({ client: client.name, torrent: row.name, action }, 'Torrent removed manually');
       results.push({ id, name: row.name, ok: true, error: null });
     }
     return results;
   }
 
-  private recordManual(client: ClientRecord, row: TrackedTorrent, action: CleanupAction, result: 'success' | 'failed', error: string | null): void {
+  private recordManual(client: ClientRecord, row: TrackedTorrent, action: CleanupAction, result: 'success' | 'failed', error: string | null, sizeBytes: number | null = null): void {
     this.deps.store.addHistory({
       at: this.now(),
       clientId: client.id,
@@ -437,7 +461,7 @@ export class Poller {
       torrentName: row.name,
       hash: row.hash,
       trackerHost: row.trackerHost,
-      ruleName: 'Manual removal',
+      ruleName: MANUAL_RULE_NAME,
       ratio: row.ratio,
       seedingSeconds: row.seedingSeconds,
       eligibilityReason: row.eligibility?.reason ?? null,
@@ -446,6 +470,7 @@ export class Poller {
       dryRun: false,
       result,
       error,
+      sizeBytes,
     });
   }
 
@@ -454,7 +479,7 @@ export class Poller {
   private async attemptCleanup(client: ClientRecord, api: TorrentClient, row: TrackedTorrent, rule: RuleConfig): Promise<void> {
     const { store, log } = this.deps;
     const settings = store.getSettings(); // re-read: dry-run may have just been switched
-    const record = (result: 'success' | 'failed' | 'dry-run', error: string | null, action: CleanupAction) =>
+    const record = (result: 'success' | 'failed' | 'dry-run', error: string | null, action: CleanupAction, sizeBytes: number | null = null) =>
       store.addHistory({
         at: this.now(),
         clientId: client.id,
@@ -471,6 +496,7 @@ export class Poller {
         dryRun: result === 'dry-run',
         result,
         error,
+        sizeBytes,
       });
 
     if (settings.dryRun) {
@@ -530,7 +556,7 @@ export class Poller {
       completedAt: this.now(),
       nextAttemptAt: null,
     });
-    record('success', null, rule.action);
+    record('success', null, rule.action, live.size);
     log.info({ client: client.name, torrent: row.name, action: rule.action }, 'Cleanup performed');
   }
 }

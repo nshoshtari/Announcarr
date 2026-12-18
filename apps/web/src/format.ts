@@ -37,3 +37,15 @@ export const ACTION_LABEL: Record<string, string> = {
 
 export const splitList = (s: string) =>
   [...new Set(s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean))];
+
+export function bytes(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '—';
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${i === 0 ? v : v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+}

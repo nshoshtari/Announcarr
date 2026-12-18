@@ -111,6 +111,22 @@ export const MIGRATIONS: string[] = [
      FROM rules r CROSS JOIN clients c WHERE r.client_id IS NULL;
    DELETE FROM rules WHERE client_id IS NULL;
    CREATE INDEX rules_client ON rules (client_id);`,
+  // Metrics: torrent size at removal, and periodic per-client snapshots for trends.
+  `ALTER TABLE history ADD COLUMN size_bytes INTEGER;
+   CREATE TABLE snapshots (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at INTEGER NOT NULL,
+     client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+     ok INTEGER NOT NULL,
+     poll_ms INTEGER,
+     seeding INTEGER NOT NULL DEFAULT 0,
+     awaiting INTEGER NOT NULL DEFAULT 0,
+     observed INTEGER NOT NULL DEFAULT 0,
+     ready INTEGER NOT NULL DEFAULT 0,
+     blocked INTEGER NOT NULL DEFAULT 0,
+     completed INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE INDEX snapshots_at ON snapshots (at);`,
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

@@ -7,8 +7,9 @@ describe('migrations', () => {
     const db = new DatabaseSync(':memory:');
     db.exec('PRAGMA foreign_keys = ON');
     // Build the schema as it was before rules belonged to a client.
-    for (let v = 0; v < MIGRATIONS.length - 1; v++) db.exec(MIGRATIONS[v]!);
-    db.exec(`PRAGMA user_version = ${MIGRATIONS.length - 1}`);
+    const beforeRules = MIGRATIONS.findIndex((m) => m.includes('ADD COLUMN client_id'));
+    for (let v = 0; v < beforeRules; v++) db.exec(MIGRATIONS[v]!);
+    db.exec(`PRAGMA user_version = ${beforeRules}`);
     const addClient = db.prepare("INSERT INTO clients (name, url, username, password_enc, created_at) VALUES (?, 'http://x', 'u', 'x', 0)");
     addClient.run('a');
     addClient.run('b');

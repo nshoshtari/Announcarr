@@ -156,3 +156,27 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   }
   return data as T;
 }
+
+export type MetricsRange = '24h' | '7d' | '30d' | '90d';
+export type StateCounts = { seeding: number; awaiting: number; observed: number; ready: number; blocked: number; completed: number };
+export interface Metrics {
+  range: MetricsRange;
+  since: number;
+  now: number;
+  bucketMs: number;
+  current: {
+    states: StateCounts;
+    clients: Array<{ id: number; name: string; state: string; torrentCount: number | null; lastSuccessAt: number | null; states: StateCounts }>;
+    lastPollCompletedAt: number | null;
+    lastPollDurationMs: number | null;
+  };
+  cleanup: {
+    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; failed: number; dryRun: number; bytesFreed: number };
+    series: Array<{ t: number; removed: number; stopped: number; failed: number; bytesFreed: number }>;
+  };
+  trends: {
+    states: Array<{ t: number } & StateCounts>;
+    pollMs: Array<{ t: number; avg: number }>;
+    uptime: Array<{ clientId: number; name: string; samples: number; uptimePct: number | null }>;
+  };
+}

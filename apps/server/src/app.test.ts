@@ -190,3 +190,14 @@ describe('manual removal endpoint', () => {
     expect(none.json()).toEqual({ results: [{ id: 42, name: null, ok: false, error: 'Torrent is no longer tracked.' }] });
   });
 });
+
+describe('metrics endpoint', () => {
+  it('requires a session and validates the range', async () => {
+    const { app } = await start();
+    expect((await app.inject({ url: '/api/metrics' })).statusCode).toBe(401);
+    const cookie = await login(app);
+    expect((await app.inject({ url: '/api/metrics?range=1y', headers: { cookie } })).statusCode).toBe(400);
+    const ok = await app.inject({ url: '/api/metrics?range=7d', headers: { cookie } });
+    expect(ok.json()).toMatchObject({ range: '7d', cleanup: { totals: { removed: 0 } } });
+  });
+});

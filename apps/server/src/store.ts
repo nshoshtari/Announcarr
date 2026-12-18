@@ -115,6 +115,21 @@ export interface HistoryEntry {
   dryRun: boolean;
   result: 'success' | 'failed' | 'dry-run';
   error: string | null;
+  /** Size of the torrent's content, recorded at cleanup time (null for older entries or dry-runs). */
+  sizeBytes: number | null;
+}
+
+export interface Snapshot {
+  at: number;
+  clientId: number;
+  ok: boolean;
+  pollMs: number | null;
+  seeding: number;
+  awaiting: number;
+  observed: number;
+  ready: number;
+  blocked: number;
+  completed: number;
 }
 
 const json = (v: unknown) => JSON.stringify(v);
@@ -372,42 +387,67 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO history (at, client_id, client_name, torrent_name, hash, tracker_host, rule_name, ratio, seeding_seconds,
-           eligibility_reason, evidence, action, dry_run, result, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           eligibility_reason, evidence, action, dry_run, result, error, size_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         e.at, e.clientId, e.clientName, e.torrentName, e.hash, e.trackerHost, e.ruleName, e.ratio, e.seedingSeconds,
-        e.eligibilityReason, e.evidence ? json(e.evidence) : null, e.action, e.dryRun ? 1 : 0, e.result, e.error,
+        e.eligibilityReason, e.evidence ? json(e.evidence) : null, e.action, e.dryRun ? 1 : 0, e.result, e.error, e.sizeBytes,
       );
   }
 
   listHistory(limit: number, offset: number): { total: number; entries: HistoryEntry[] } {
     const total = Number((this.db.prepare('SELECT COUNT(*) AS n FROM history').get() as Row).n);
     const rows = this.db.prepare('SELECT * FROM history ORDER BY id DESC LIMIT ? OFFSET ?').all(limit, offset) as Row[];
+    return { total, entries: rows.map((r) => this.toHistory(r)) };
+  }
+
+  /** All history entries at or after `since`, oldest first (for metrics). */
+  historySince(since: number): HistoryEntry[] {
+    return (this.db.prepare('SELECT * FROM history WHERE at >= ? ORDER BY at ASC').all(since) as Row[]).map((r) => this.toHistory(r));
+  }
+
+  private toHistory(r: Row): HistoryEntry {
     return {
-      total,
-      entries: rows.map((r) => ({
-        id: Number(r.id),
-        at: Number(r.at),
-        clientId: num(r.client_id),
-        clientName: String(r.client_name),
-        torrentName: String(r.torrent_name),
-        hash: String(r.hash),
-        trackerHost: str(r.tracker_host),
-        ruleName: str(r.rule_name),
-        ratio: num(r.ratio),
-        seedingSeconds: num(r.seeding_seconds),
-        eligibilityReason: str(r.eligibility_reason),
-        evidence: r.evidence ? (JSON.parse(String(r.evidence)) as Evidence) : null,
-        action: String(r.action) as CleanupAction,
-        dryRun: r.dry_run === 1,
-        result: String(r.result) as HistoryEntry['result'],
-        error: str(r.error),
-      })),
+      id: Number(r.id),
+      at: Number(r.at),
+      clientId: num(r.client_id),
+      clientName: String(r.client_name),
+      torrentName: String(r.torrent_name),
+      hash: String(r.hash),
+      trackerHost: str(r.tracker_host),
+      ruleName: str(r.rule_name),
+      ratio: num(r.ratio),
+      seedingSeconds: num(r.seeding_seconds),
+      eligibilityReason: str(r.eligibility_reason),
+      evidence: r.evidence ? (JSON.parse(String(r.evidence)) as Evidence) : null,
+      action: String(r.action) as CleanupAction,
+      dryRun: r.dry_run === 1,
+      result: String(r.result) as HistoryEntry['result'],
+      error: str(r.error),
+      sizeBytes: num(r.size_bytes),
     };
+  }
+
+  // ---- snapshots ----
+
+  addSnapshot(s: Snapshot): void {
+    this.db
+      .prepare('INSERT INTO snapshots (at, client_id, ok, poll_ms, seeding, awaiting, observed, ready, blocked, completed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(s.at, s.clientId, s.ok ? 1 : 0, s.pollMs, s.seeding, s.awaiting, s.observed, s.ready, s.blocked, s.completed);
+  }
+
+  snapshotsSince(since: number): Snapshot[] {
+    const rows = this.db.prepare('SELECT * FROM snapshots WHERE at >= ? ORDER BY at ASC').all(since) as Row[];
+    return rows.map((r) => ({
+      at: Number(r.at), clientId: Number(r.client_id), ok: r.ok === 1, pollMs: num(r.poll_ms),
+      seeding: Number(r.seeding), awaiting: Number(r.awaiting), observed: Number(r.observed),
+      ready: Number(r.ready), blocked: Number(r.blocked), completed: Number(r.completed),
+    }));
   }
 
   pruneHistory(retentionDays: number, now: number): number {
     if (retentionDays <= 0) return 0;
+    this.db.prepare('DELETE FROM snapshots WHERE at < ?').run(now - retentionDays * 86_400_000);
     return Number(this.db.prepare('DELETE FROM history WHERE at < ?').run(now - retentionDays * 86_400_000).changes);
   }
 
