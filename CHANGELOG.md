@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.0](https://github.com/nshoshtari/Announcarr/compare/v0.4.0...v0.5.0) (2026-12-18)
+
+
+### Features
+
+* add a Metrics page with state, cleanup and health charts ([7f44601](https://github.com/nshoshtari/Announcarr/commit/7f44601dbdaa166302f77bdabb4d38bd6198cb2c))
+* **metrics:** add lifecycle, efficiency, space and safety metrics ([9cf67eb](https://github.com/nshoshtari/Announcarr/commit/9cf67eb47bd1dae34bb683cc9a8465e9bc186de4))
+* remove managed torrents from the Activity page ([5deab24](https://github.com/nshoshtari/Announcarr/commit/5deab2464ceabd997dd54ab407f3e87f9667e097))
+* remove managed torrents from the Activity page ([3f37c61](https://github.com/nshoshtari/Announcarr/commit/3f37c61ca8c3e617b1d826e58844641ec3dabc36))
+
 ## [0.4.0](https://github.com/nshoshtari/Announcarr/compare/v0.3.0...v0.4.0) (2026-12-11)
 
 
