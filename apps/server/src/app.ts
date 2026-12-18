@@ -328,6 +328,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return torrentDto(row, new Map(store.listClients().map((c) => [c.id, c])), poller, true, store.getSettings().dryRun);
   });
 
+  /** Manually remove managed torrents from their client. */
+  app.post('/api/activity/remove', async (req) => {
+    const body = z.object({ ids: z.array(z.number().int().positive()).min(1).max(200), deleteFiles: z.boolean().default(false) }).parse(req.body);
+    return { results: await poller.removeManually(body.ids, body.deleteFiles) };
+  });
+
   app.get('/api/history', async (req) => {
     const q = z.object({ limit: z.coerce.number().int().min(1).max(500).default(100), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
     return store.listHistory(q.limit, q.offset);

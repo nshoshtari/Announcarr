@@ -410,3 +410,55 @@ describe('status reporting', () => {
     
   });
 });
+
+describe('manual removal', () => {
+  async function tracked(opts: Parameters<typeof setup>[0] = {}, patch = {}) {
+    const s = setup(opts);
+    s.fake.add(torrent({ category: 'tv-imported', ...patch }));
+    await s.step(0);
+    return s;
+  }
+
+  it('removes a managed torrent keeping files, records history, and works in dry-run', async () => {
+    const s = await tracked({ dryRun: true });
+    const id = only(s)[0]!.id;
+    const res = await s.poller.removeManually([id], false);
+    expect(res).toEqual([{ id, name: 'Some.Release.1080p', ok: true, error: null }]);
+    expect(s.fake.calls).toEqual(['remove:aaaa:false']);
+    expect(only(s)[0]!.state).toBe('COMPLETED');
+    expect(s.store.listHistory(10, 0).entries[0]).toMatchObject({ result: 'success', action: 'remove', ruleName: 'Manual removal', dryRun: false });
+  });
+
+  it('refuses to delete files unless everything is enabled', async () => {
+    const s = await tracked({});
+    const id = only(s)[0]!.id;
+    expect((await s.poller.removeManually([id], true))[0]).toMatchObject({ ok: false, error: expect.stringContaining('not enabled') });
+    s.store.updateSettings({ allowDeleteFiles: true });
+    expect((await s.poller.removeManually([id], true))[0]).toMatchObject({ ok: false, error: expect.stringContaining('include category') });
+    expect(s.fake.calls).toEqual([]);
+  });
+
+  it('deletes files when allowed, and handles several torrents with partial failure', async () => {
+    const s = await tracked({ client: { includeCategories: ['tv-imported'] } });
+    s.fake.add(torrent({ hash: 'bbbb', name: 'Other', category: 'movies' }));
+    s.store.updateSettings({ allowDeleteFiles: true });
+    await s.step(0);
+    const ids = only(s).map((r) => r.id);
+    expect(ids).toHaveLength(1); // 'movies' is outside the include filter, so it is not managed
+    const res = await s.poller.removeManually([ids[0]!, 9999], true);
+    expect(res.map((r) => r.ok)).toEqual([true, false]);
+    expect(s.fake.calls).toEqual(['remove:aaaa:true']);
+  });
+
+  it('does nothing if the torrent was replaced in the client, and records client errors', async () => {
+    const s = await tracked({});
+    const id = only(s)[0]!.id;
+    s.fake.patch('aaaa', { addedOn: 1_800_000_000 });
+    expect((await s.poller.removeManually([id], false))[0]!.ok).toBe(false);
+    s.fake.patch('aaaa', { addedOn: 1_700_000_000 });
+    s.fake.stopError = new Error('boom');
+    expect((await s.poller.removeManually([id], false))[0]).toMatchObject({ ok: false, error: 'boom' });
+    expect(s.store.listHistory(10, 0).entries[0]).toMatchObject({ result: 'failed' });
+    expect(only(s)[0]!.state).not.toBe('COMPLETED');
+  });
+});

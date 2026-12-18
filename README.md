@@ -172,6 +172,9 @@ global switch for deleting files.
 - **Activity**: all managed torrents with ratio and seeding time against their requirements, the live "next announce" countdown, and state.
   Filter and sort, choose which columns to show, and **click a row to expand a checklist** showing exactly where it stands:
   requirement met, no blockers, announce observed, confirming poll, grace period (with its end time), and what the cleanup will do.
+- **Manual removal**: tick one or more rows (or the header box) and choose *Remove (keep files)* or *Remove and delete files*. It only applies
+  to managed torrents, takes effect immediately even in dry-run, and warns when a torrent has not been confirmed safe to remove (possible HnR).
+  Deleting files follows the same safeguards as rules (Settings opt-in plus include category/tag or the per-client opt-out). Results appear in History as "Manual removal".
 - **History**: every cleanup decision and result, with the final ratio, seeding time and announce evidence. Dry-run decisions are marked as such.
 - **Clients** and **Rules**: manage connections and rules. **Settings**: global options, password change, version and health.
 

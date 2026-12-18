@@ -178,3 +178,15 @@ describe('API key clients', () => {
     expect(s.store.getClientApiKey(id)).toBe('');
   });
 });
+
+describe('manual removal endpoint', () => {
+  it('requires a session and validates input', async () => {
+    const { app } = await start();
+    expect((await app.inject({ method: 'POST', url: '/api/activity/remove', payload: { ids: [1] } })).statusCode).toBe(401);
+    const cookie = await login(app);
+    const bad = await app.inject({ method: 'POST', url: '/api/activity/remove', headers: { cookie }, payload: { ids: [] } });
+    expect(bad.statusCode).toBe(400);
+    const none = await app.inject({ method: 'POST', url: '/api/activity/remove', headers: { cookie }, payload: { ids: [42] } });
+    expect(none.json()).toEqual({ results: [{ id: 42, name: null, ok: false, error: 'Torrent is no longer tracked.' }] });
+  });
+});

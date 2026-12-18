@@ -39,6 +39,13 @@ export interface PollerDeps {
   now?: () => number;
 }
 
+export interface ManualRemoveResult {
+  id: number;
+  name: string | null;
+  ok: boolean;
+  error: string | null;
+}
+
 const CONCURRENCY = 4;
 const MAX_BACKOFF_MS = 3_600_000;
 
@@ -353,6 +360,93 @@ export class Poller {
       };
     }
     return tracking;
+  }
+
+  // ---- manual removal ----
+
+  /**
+   * Removes managed torrents on the user's request. Dry-run does not apply (the user asked for it),
+   * but the file-deletion safeguards do, and every torrent is re-read from the client first.
+   */
+  async removeManually(ids: number[], deleteFiles: boolean): Promise<ManualRemoveResult[]> {
+    const { store, log } = this.deps;
+    const results: ManualRemoveResult[] = [];
+    for (const id of [...new Set(ids)]) {
+      const row = store.getTracked(id);
+      if (!row) {
+        results.push({ id, name: null, ok: false, error: 'Torrent is no longer tracked.' });
+        continue;
+      }
+      const fail = (error: string) => results.push({ id, name: row.name, ok: false, error });
+      const client = store.listClients().find((c) => c.id === row.clientId);
+      if (!client) {
+        fail('Client no longer exists.');
+        continue;
+      }
+      if (deleteFiles) {
+        const settings = store.getSettings();
+        if (!settings.allowDeleteFiles) {
+          fail('Deleting files is not enabled in Settings.');
+          continue;
+        }
+        if (client.includeCategories.length === 0 && client.includeTags.length === 0 && !client.allowUnscopedDeletion) {
+          fail('Deleting files requires this client to have an include category or tag (or the opt-out in Clients → Edit).');
+          continue;
+        }
+      }
+      const api = this.deps.createClient(client);
+      const action: CleanupAction = deleteFiles ? 'remove_with_files' : 'remove';
+      try {
+        const live = await api.getTorrent(row.hash);
+        if (!live || live.addedOn !== row.addedOn) {
+          fail('Torrent changed or is no longer in the client; nothing was removed.');
+          continue;
+        }
+        if (!passesFilters(client, live)) {
+          fail('Torrent no longer passes this client\'s category/tag filters; nothing was removed.');
+          continue;
+        }
+        await api.remove(row.hash, deleteFiles);
+      } catch (err) {
+        const error = errorText(err);
+        this.recordManual(client, row, action, 'failed', error);
+        log.error({ client: client.name, torrent: row.name, action, err: error }, 'Manual removal failed');
+        fail(error);
+        continue;
+      }
+      store.saveTracked({
+        ...row,
+        state: 'COMPLETED',
+        reason: `Removed manually (${action}).`,
+        blockedReason: null,
+        completedAt: this.now(),
+        nextAttemptAt: null,
+      });
+      this.recordManual(client, row, action, 'success', null);
+      log.info({ client: client.name, torrent: row.name, action }, 'Torrent removed manually');
+      results.push({ id, name: row.name, ok: true, error: null });
+    }
+    return results;
+  }
+
+  private recordManual(client: ClientRecord, row: TrackedTorrent, action: CleanupAction, result: 'success' | 'failed', error: string | null): void {
+    this.deps.store.addHistory({
+      at: this.now(),
+      clientId: client.id,
+      clientName: client.name,
+      torrentName: row.name,
+      hash: row.hash,
+      trackerHost: row.trackerHost,
+      ruleName: 'Manual removal',
+      ratio: row.ratio,
+      seedingSeconds: row.seedingSeconds,
+      eligibilityReason: row.eligibility?.reason ?? null,
+      evidence: row.evidence,
+      action,
+      dryRun: false,
+      result,
+      error,
+    });
   }
 
   // ---- cleanup ----
