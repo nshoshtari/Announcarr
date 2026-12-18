@@ -1,18 +1,27 @@
 import { Fragment, useMemo, useState } from 'react';
-import { type Activity as ActivityData, type ChecklistStep, type Torrent, type TorrentDetail } from './api';
+import { api, type Activity as ActivityData, type ChecklistStep, type Torrent, type TorrentDetail } from './api';
 import { ErrorNote, LIMITATION, PageHead, StateBadge } from './components';
 import { ACTION_LABEL, STATE_LABEL, ago, dateTime, duration, ratio } from './format';
 import { usePoll, useNow } from './hooks';
 import { ColumnPicker, useColumns, type Col } from './columns';
 
 export function ActivityPage() {
-  const { data, error } = usePoll<ActivityData>('/api/activity', 5000);
+  const { data, error, reload } = usePoll<ActivityData>('/api/activity', 5000);
   const now = useNow(1000);
   const [text, setText] = useState('');
   const [state, setState] = useState('');
   const [client, setClient] = useState('');
   const [sort, setSort] = useState<{ id: string; desc: boolean }>({ id: 'state', desc: false });
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string }>();
+  const toggleSelected = (ids: number[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) (on ? next.add(id) : next.delete(id));
+      return next;
+    });
   const toggleRow = (id: number) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -60,6 +69,43 @@ export function ActivityPage() {
     });
 
   const s = data?.summary;
+  const visibleIds = rows.map((t) => t.id);
+  const chosen = (data?.torrents ?? []).filter((t) => selected.has(t.id));
+  const allChecked = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+
+  const removeSelected = async (deleteFiles: boolean) => {
+    if (chosen.length === 0) return;
+    const early = chosen.filter((t) => !['READY', 'COMPLETED'].includes(t.state));
+    const lines = [
+      `${deleteFiles ? 'Remove AND PERMANENTLY DELETE FILES for' : 'Remove'} ${chosen.length} torrent${chosen.length === 1 ? '' : 's'} from qBittorrent?`,
+      ...chosen.slice(0, 8).map((t) => `• ${t.name} (${t.client})`),
+      ...(chosen.length > 8 ? [`• …and ${chosen.length - 8} more`] : []),
+    ];
+    if (early.length > 0) {
+      lines.push('', `WARNING: ${early.length} of these ${early.length === 1 ? 'has' : 'have'} not been confirmed as safe to remove (requirement not met, or no announce observed yet). Removing now may cause a Hit and Run on the tracker.`);
+    }
+    lines.push('', 'This takes effect immediately, even in dry-run mode.');
+    if (!confirm(lines.join('\n'))) return;
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      const res = await api<{ results: Array<{ id: number; name: string | null; ok: boolean; error: string | null }> }>('/api/activity/remove', {
+        method: 'POST',
+        body: { ids: chosen.map((t) => t.id), deleteFiles },
+      });
+      const failed = res.results.filter((r) => !r.ok);
+      toggleSelected(res.results.filter((r) => r.ok).map((r) => r.id), false);
+      setNotice({
+        ok: failed.length === 0,
+        text: `${res.results.length - failed.length} removed.` + failed.map((r) => ` ${r.name ?? `#${r.id}`}: ${r.error}`).join(''),
+      });
+      await reload();
+    } catch (e) {
+      setNotice({ ok: false, text: e instanceof Error ? e.message : 'Request failed' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <>
@@ -87,10 +133,22 @@ export function ActivityPage() {
         </select>
         <ColumnPicker cols={cols} hidden={columns.hidden} toggle={columns.toggle} reset={columns.reset} />
       </div>
+      {selected.size > 0 && (
+        <div className="toolbar">
+          <span>{selected.size} selected</span>
+          <button disabled={busy} onClick={() => void removeSelected(false)}>Remove (keep files)</button>
+          <button disabled={busy} className="danger" onClick={() => void removeSelected(true)}>Remove and delete files</button>
+          <button disabled={busy} onClick={() => setSelected(new Set())}>Clear selection</button>
+        </div>
+      )}
+      {notice && <p className={notice.ok ? 'ok' : 'error'} role="status">{notice.text}</p>}
       <div className="tablewrap">
         <table>
           <thead>
             <tr>
+              <th>
+                <input type="checkbox" aria-label="Select all shown torrents" checked={allChecked} onChange={(e) => toggleSelected(visibleIds, e.target.checked)} />
+              </th>
               {columns.visible.map((c) => (
                 <th
                   key={c.id}
@@ -120,6 +178,9 @@ export function ActivityPage() {
                     tabIndex={0}
                     aria-expanded={open}
                   >
+                    <td onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      <input type="checkbox" aria-label={`Select ${t.name}`} checked={selected.has(t.id)} onChange={(e) => toggleSelected([t.id], e.target.checked)} />
+                    </td>
                     {columns.visible.map((c, i) => (
                       <td key={c.id} className={[c.className, c.numeric ? 'num' : ''].filter(Boolean).join(' ')} title={c.id === 'name' ? t.name : undefined}>
                         {i === 0 && <span className="chevron" aria-hidden>{open ? '▾' : '▸'}</span>}
@@ -129,7 +190,7 @@ export function ActivityPage() {
                   </tr>
                   {open && (
                     <tr className="detailrow">
-                      <td colSpan={columns.visible.length}>
+                      <td colSpan={columns.visible.length + 1}>
                         <Detail id={t.id} />
                       </td>
                     </tr>
@@ -137,7 +198,7 @@ export function ActivityPage() {
                 </Fragment>
               );
             })}
-            {rows.length === 0 && <tr><td colSpan={columns.visible.length} className="empty">{data ? 'No managed torrents match.' : 'Loading…'} Torrents appear here once a client and a matching tracker rule are configured.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={columns.visible.length + 1} className="empty">{data ? 'No managed torrents match.' : 'Loading…'} Torrents appear here once a client and a matching tracker rule are configured.</td></tr>}
           </tbody>
         </table>
       </div>
