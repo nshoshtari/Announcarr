@@ -4,12 +4,13 @@ import { api } from './api';
 import { ActivityPage } from './Activity';
 import { ClientsPage } from './Clients';
 import { HistoryPage } from './History';
+import { MetricsPage } from './Metrics';
 import { LoginPage } from './Login';
 import { RulesPage } from './Rules';
 import { SettingsPage } from './SettingsPage';
 import './style.css';
 
-const PAGES = { activity: 'Activity', history: 'History', clients: 'Clients', rules: 'Rules', settings: 'Settings' } as const;
+const PAGES = { activity: 'Activity', history: 'History', metrics: 'Metrics', clients: 'Clients', rules: 'Rules', settings: 'Settings' } as const;
 type Page = keyof typeof PAGES;
 interface AuthStatus { authDisabled: boolean; setupRequired: boolean; authenticated: boolean }
 
@@ -78,6 +79,7 @@ function App() {
       <main>
         {page === 'activity' && <ActivityPage />}
         {page === 'history' && <HistoryPage />}
+        {page === 'metrics' && <MetricsPage />}
         {page === 'clients' && <ClientsPage />}
         {page === 'rules' && <RulesPage />}
         {page === 'settings' && <SettingsPage />}

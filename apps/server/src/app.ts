@@ -7,6 +7,7 @@ import { ClientError, QbitClient, normalizeBaseUrl, type TorrentClient } from '.
 import type { Poller } from './poller.js';
 import { LOG_LEVELS, type ClientRecord, type Store, type TrackedTorrent } from './store.js';
 import { buildChecklist } from './checklist.js';
+import { RANGES, buildMetrics } from './metrics.js';
 import { hashPassword, newToken, safeEqual, sha256, verifyPassword } from './security.js';
 
 export const SESSION_COOKIE = 'announcarr_session';
@@ -332,6 +333,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.post('/api/activity/remove', async (req) => {
     const body = z.object({ ids: z.array(z.number().int().positive()).min(1).max(200), deleteFiles: z.boolean().default(false) }).parse(req.body);
     return { results: await poller.removeManually(body.ids, body.deleteFiles) };
+  });
+
+  app.get('/api/metrics', async (req) => {
+    const q = z.object({ range: z.enum(Object.keys(RANGES) as [keyof typeof RANGES, ...Array<keyof typeof RANGES>]).default('7d') }).parse(req.query);
+    return buildMetrics(store, poller, q.range, Date.now());
   });
 
   app.get('/api/history', async (req) => {

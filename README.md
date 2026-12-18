@@ -172,6 +172,12 @@ global switch for deleting files.
 - **Activity**: all managed torrents with ratio and seeding time against their requirements, the live "next announce" countdown, and state.
   Filter and sort, choose which columns to show, and **click a row to expand a checklist** showing exactly where it stands:
   requirement met, no blockers, announce observed, confirming poll, grace period (with its end time), and what the cleanup will do.
+- **Metrics**: for the last 24 hours to 90 days. Current torrent counts per state and client, cleanup outcomes over time, disk space freed, space still
+  waiting to be freed, client free disk space, uptime and poll duration. Also per-tracker and per-rule results, time from eligible to cleanup,
+  how far past its requirement each torrent was (over-seeding), final ratios, why torrents are blocked, cleanup failures and retries, and
+  announce-detection and safety counts (rejected countdown resets, observation gaps, vetoed cleanups). Space freed counts only *Remove and delete
+  files*, using the size recorded at removal. Figures that need data recorded at cleanup time start from when this version was installed. Trend
+  data comes from a snapshot every 5 minutes per client and is pruned with history retention.
 - **Manual removal**: tick one or more rows (or the header box) and choose *Remove (keep files)* or *Remove and delete files*. It only applies
   to managed torrents, takes effect immediately even in dry-run, and warns when a torrent has not been confirmed safe to remove (possible HnR).
   Deleting files follows the same safeguards as rules (Settings opt-in plus include category/tag or the per-client opt-out). Results appear in History as "Manual removal".

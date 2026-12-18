@@ -111,6 +111,36 @@ export const MIGRATIONS: string[] = [
      FROM rules r CROSS JOIN clients c WHERE r.client_id IS NULL;
    DELETE FROM rules WHERE client_id IS NULL;
    CREATE INDEX rules_client ON rules (client_id);`,
+  // Metrics: torrent size at removal, and periodic per-client snapshots for trends.
+  `ALTER TABLE history ADD COLUMN size_bytes INTEGER;
+   CREATE TABLE snapshots (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at INTEGER NOT NULL,
+     client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+     ok INTEGER NOT NULL,
+     poll_ms INTEGER,
+     seeding INTEGER NOT NULL DEFAULT 0,
+     awaiting INTEGER NOT NULL DEFAULT 0,
+     observed INTEGER NOT NULL DEFAULT 0,
+     ready INTEGER NOT NULL DEFAULT 0,
+     blocked INTEGER NOT NULL DEFAULT 0,
+     completed INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE INDEX snapshots_at ON snapshots (at);`,
+  // More metrics: lifecycle context on history, torrent size on tracked rows, client free space, and lifecycle events.
+  `ALTER TABLE history ADD COLUMN eligible_at INTEGER;
+   ALTER TABLE history ADD COLUMN required_ratio REAL;
+   ALTER TABLE history ADD COLUMN required_seed_seconds INTEGER;
+   ALTER TABLE history ADD COLUMN uploaded_bytes INTEGER;
+   ALTER TABLE torrents ADD COLUMN size_bytes INTEGER;
+   ALTER TABLE snapshots ADD COLUMN free_bytes INTEGER;
+   CREATE TABLE events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     at INTEGER NOT NULL,
+     client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL
+   );
+   CREATE INDEX events_at ON events (at);`,
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

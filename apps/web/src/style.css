@@ -109,3 +109,22 @@ tr.detailrow td { white-space: normal; background: var(--row); padding: 10px 14p
 .step-current .stepdetail { color: var(--text); }
 .step-failed .mark, .step-failed .stepdetail { color: var(--bad); }
 .step-pending .mark, .step-pending .steplabel { color: var(--muted); }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 10px; margin: 10px 0; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 3px; padding: 10px 12px; }
+.card h3 { margin-bottom: 6px; }
+.sectionhead { margin: 14px 0 6px; }
+.chart { width: 100%; height: auto; display: block; }
+.chart-grid { stroke: var(--border); stroke-width: 1; }
+.chart-axis { fill: var(--muted); font-size: 10px; }
+.charttip { min-height: 18px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.hist { display: grid; gap: 4px; }
+.histrow { display: grid; grid-template-columns: minmax(90px, 40%) 1fr 36px; align-items: center; gap: 8px; font-size: 12px; }
+.histlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.histbar { background: var(--row); border-radius: 2px; height: 10px; overflow: hidden; }
+.histbar i { display: block; height: 100%; }
+.histcount { text-align: right; color: var(--muted); }
+.kvrow { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; border-bottom: 1px solid var(--border); }
+.kvrow:last-child { border-bottom: 0; }

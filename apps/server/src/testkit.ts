@@ -36,6 +36,7 @@ export class FakeClient implements TorrentClient {
   trackers = new Map<string, TrackerInfo[]>();
   down = false;
   stopError: Error | null = null;
+  freeSpace: number | null = null;
   calls: string[] = [];
 
   add(t: TorrentInfo, trackers: TrackerInfo[] = [{ host: HOST, status: 'working', message: '' }]): void {
@@ -67,6 +68,10 @@ export class FakeClient implements TorrentClient {
   async getReannounceSeconds(hash: string) {
     this.check();
     return this.torrents.get(hash)?.reannounceSeconds ?? null;
+  }
+  async getFreeSpace() {
+    this.check();
+    return this.freeSpace;
   }
   async stop(hash: string) {
     this.check();

@@ -156,3 +156,41 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   }
   return data as T;
 }
+
+export type MetricsRange = '24h' | '7d' | '30d' | '90d';
+export type StateCounts = { seeding: number; awaiting: number; observed: number; ready: number; blocked: number; completed: number };
+export interface Bucket { label: string; count: number }
+export interface Breakdown { key: string; removed: number; stopped: number; failed: number; bytesFreed: number; avgSeedSeconds: number | null }
+export interface Metrics {
+  range: MetricsRange;
+  since: number;
+  now: number;
+  bucketMs: number;
+  current: {
+    states: StateCounts;
+    clients: Array<{ id: number; name: string; state: string; torrentCount: number | null; lastSuccessAt: number | null; states: StateCounts; freeBytes: number | null }>;
+    lastPollCompletedAt: number | null;
+    lastPollDurationMs: number | null;
+    waitingBytes: { awaiting: number; observed: number; ready: number; blocked: number };
+    blocked: Bucket[];
+    pendingRetry: number;
+  };
+  cleanup: {
+    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; failed: number; dryRun: number; bytesFreed: number };
+    series: Array<{ t: number; removed: number; stopped: number; failed: number; bytesFreed: number }>;
+    uploadedBytes: number;
+    timeToCleanup: { samples: number; medianSeconds: number | null; avgSeconds: number | null; buckets: Bucket[] };
+    overSeeding: { samples: number; medianRatioMultiple: number | null; medianTimeMultiple: number | null; buckets: Bucket[] };
+    finalRatio: Bucket[];
+    byTracker: Breakdown[];
+    byRule: Breakdown[];
+    failures: { byError: Bucket[]; retriedThenSucceeded: number };
+  };
+  lifecycle: { announcesObserved: number; resetsRejected: number; gapResets: number; trackerBlocks: number; revalidationVetoes: number };
+  trends: {
+    states: Array<{ t: number } & StateCounts>;
+    pollMs: Array<{ t: number; avg: number }>;
+    freeBytes: Array<{ t: number; bytes: number }>;
+    uptime: Array<{ clientId: number; name: string; samples: number; uptimePct: number | null }>;
+  };
+}
