@@ -141,6 +141,8 @@ export const MIGRATIONS: string[] = [
      kind TEXT NOT NULL
    );
    CREATE INDEX events_at ON events (at);`,
+  // Optional hard limit: delete the torrent and its files once it has seeded this long, regardless of announce evidence.
+  `ALTER TABLE rules ADD COLUMN hard_limit_seconds INTEGER;`,
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

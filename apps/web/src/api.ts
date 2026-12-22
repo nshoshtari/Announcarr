@@ -112,6 +112,7 @@ export interface Rule {
   graceSeconds: number;
   action: CleanupAction;
   enabled: boolean;
+  hardLimitSeconds: number | null;
 }
 
 export interface Settings {
@@ -163,6 +164,8 @@ export interface Bucket { label: string; count: number }
 export interface Breakdown { key: string; removed: number; stopped: number; failed: number; bytesFreed: number; avgSeedSeconds: number | null }
 export interface Metrics {
   range: MetricsRange;
+  clientId: number | null;
+  clientOptions: Array<{ id: number; name: string }>;
   since: number;
   now: number;
   bucketMs: number;
@@ -176,7 +179,7 @@ export interface Metrics {
     pendingRetry: number;
   };
   cleanup: {
-    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; failed: number; dryRun: number; bytesFreed: number };
+    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; hardLimit: number; failed: number; dryRun: number; bytesFreed: number };
     series: Array<{ t: number; removed: number; stopped: number; failed: number; bytesFreed: number }>;
     uploadedBytes: number;
     timeToCleanup: { samples: number; medianSeconds: number | null; avgSeconds: number | null; buckets: Bucket[] };

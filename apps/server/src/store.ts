@@ -278,6 +278,7 @@ export class Store {
       graceSeconds: Number(r.grace_seconds),
       action: String(r.action) as CleanupAction,
       enabled: r.enabled === 1,
+      hardLimitSeconds: num(r.hard_limit_seconds),
     };
   }
 
@@ -292,15 +293,15 @@ export class Store {
 
   createRule(input: RuleInput): RuleConfig {
     const res = this.db
-      .prepare('INSERT INTO rules (client_id, name, hosts, min_ratio, min_seed_seconds, grace_seconds, action, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0);
+      .prepare('INSERT INTO rules (client_id, name, hosts, min_ratio, min_seed_seconds, grace_seconds, action, enabled, hard_limit_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, input.hardLimitSeconds);
     return { id: Number(res.lastInsertRowid), ...input };
   }
 
   updateRule(id: number, input: RuleInput): RuleConfig | null {
     const res = this.db
-      .prepare('UPDATE rules SET client_id = ?, name = ?, hosts = ?, min_ratio = ?, min_seed_seconds = ?, grace_seconds = ?, action = ?, enabled = ? WHERE id = ?')
-      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, id);
+      .prepare('UPDATE rules SET client_id = ?, name = ?, hosts = ?, min_ratio = ?, min_seed_seconds = ?, grace_seconds = ?, action = ?, enabled = ?, hard_limit_seconds = ? WHERE id = ?')
+      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, input.hardLimitSeconds, id);
     return res.changes > 0 ? { id, ...input } : null;
   }
 
@@ -452,8 +453,10 @@ export class Store {
     this.db.prepare('INSERT INTO events (at, client_id, kind) VALUES (?, ?, ?)').run(at, clientId, kind);
   }
 
-  eventCountsSince(since: number): Record<string, number> {
-    const rows = this.db.prepare('SELECT kind, COUNT(*) AS n FROM events WHERE at >= ? GROUP BY kind').all(since) as Row[];
+  eventCountsSince(since: number, clientId?: number): Record<string, number> {
+    const rows = (clientId === undefined
+      ? this.db.prepare('SELECT kind, COUNT(*) AS n FROM events WHERE at >= ? GROUP BY kind').all(since)
+      : this.db.prepare('SELECT kind, COUNT(*) AS n FROM events WHERE at >= ? AND client_id = ? GROUP BY kind').all(since, clientId)) as Row[];
     return Object.fromEntries(rows.map((r) => [String(r.kind), Number(r.n)]));
   }
 

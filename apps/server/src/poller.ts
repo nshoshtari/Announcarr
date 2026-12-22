@@ -4,6 +4,7 @@ import {
   assessTracker,
   effectiveRatio,
   evaluate,
+  formatDuration,
   isComplete,
   matchRule,
   type CleanupAction,
@@ -47,6 +48,7 @@ export interface ManualRemoveResult {
 }
 
 export const MANUAL_RULE_NAME = 'Manual removal';
+export const HARD_LIMIT_SUFFIX = ' (hard limit)';
 const CONCURRENCY = 4;
 const MAX_BACKOFF_MS = 3_600_000;
 const SNAPSHOT_EVERY_MS = 300_000;
@@ -341,7 +343,24 @@ export class Poller {
     const obs = await this.observe(api, t, trackers, rule, now);
     base.countdownSeconds = obs.countdownSeconds;
     const maxGapMs = settings.pollIntervalSeconds * 2500;
-    const tracking = this.applyGuards(evaluate(prev ? toTracking(prev) : null, obs, rule, { maxGapMs }), rule, client, settings);
+    const evaluated = evaluate(prev ? toTracking(prev) : null, obs, rule, { maxGapMs });
+    // The hard limit ignores announce evidence (that is its purpose) but keeps every file-deletion safeguard.
+    const hardLimit = rule.hardLimitSeconds !== null && obs.complete && obs.seedingSeconds >= rule.hardLimitSeconds;
+    const tracking = hardLimit
+      ? this.applyGuards(
+          {
+            ...evaluated,
+            state: 'READY',
+            blockedReason: null,
+            reason:
+              `Hard limit reached: seeded ${formatDuration(obs.seedingSeconds)} (limit ${formatDuration(rule.hardLimitSeconds!)}). ` +
+              'The torrent and its files will be deleted regardless of announce evidence.',
+          },
+          { ...rule, action: 'remove_with_files' },
+          client,
+          settings,
+        )
+      : this.applyGuards(evaluated, rule, client, settings);
 
     this.recordEvents(client, prev, tracking, obs, maxGapMs);
 
@@ -352,7 +371,7 @@ export class Poller {
       requiredRatio: rule.minRatio,
       requiredSeedSeconds: rule.minSeedSeconds,
       graceSeconds: rule.graceSeconds,
-      action: rule.action,
+      action: hardLimit ? 'remove_with_files' : rule.action,
       state: tracking.state,
       reason: tracking.reason,
       blockedReason: tracking.blockedReason,
@@ -363,7 +382,7 @@ export class Poller {
       nextAttemptAt: tracking.state === 'READY' ? (prev?.nextAttemptAt ?? null) : null,
     });
 
-    if (tracking.state === 'READY') await this.attemptCleanup(client, api, row, rule);
+    if (tracking.state === 'READY') await this.attemptCleanup(client, api, row, rule, hardLimit);
     return row.id;
   }
 
@@ -505,10 +524,11 @@ export class Poller {
 
   // ---- cleanup ----
 
-  private async attemptCleanup(client: ClientRecord, api: TorrentClient, row: TrackedTorrent, rule: RuleConfig): Promise<void> {
+  private async attemptCleanup(client: ClientRecord, api: TorrentClient, row: TrackedTorrent, rule: RuleConfig, hardLimit = false): Promise<void> {
     const { store, log } = this.deps;
     const settings = store.getSettings(); // re-read: dry-run may have just been switched
-    const record = (result: 'success' | 'failed' | 'dry-run', error: string | null, action: CleanupAction, live: TorrentInfo | null = null) =>
+    const action: CleanupAction = hardLimit ? 'remove_with_files' : rule.action;
+    const record = (result: 'success' | 'failed' | 'dry-run', error: string | null, act: CleanupAction, live: TorrentInfo | null = null) =>
       store.addHistory({
         at: this.now(),
         clientId: client.id,
@@ -516,12 +536,12 @@ export class Poller {
         torrentName: row.name,
         hash: row.hash,
         trackerHost: row.trackerHost,
-        ruleName: row.ruleName,
+        ruleName: hardLimit ? `${row.ruleName}${HARD_LIMIT_SUFFIX}` : row.ruleName,
         ratio: row.ratio,
         seedingSeconds: row.seedingSeconds,
         eligibilityReason: row.eligibility?.reason ?? null,
         evidence: row.evidence,
-        action,
+        action: act,
         dryRun: result === 'dry-run',
         result,
         error,
@@ -530,9 +550,9 @@ export class Poller {
 
     if (settings.dryRun) {
       if (!row.dryRunLogged) {
-        record('dry-run', null, rule.action);
+        record('dry-run', null, action);
         store.saveTracked({ ...row, dryRunLogged: true });
-        log.info({ client: client.name, torrent: row.name, action: rule.action }, 'Dry run: would clean up torrent');
+        log.info({ client: client.name, torrent: row.name, action, hardLimit }, 'Dry run: would clean up torrent');
       }
       return;
     }
@@ -547,12 +567,15 @@ export class Poller {
     }
     const trackers = await api.getTrackers(row.hash);
     const obs = await this.observe(api, live, trackers, rule, this.now());
-    const recheck = this.applyGuards(
-      evaluate(toTracking(row), obs, rule, { maxGapMs: settings.pollIntervalSeconds * 2500 }),
-      rule,
-      client,
-      settings,
-    );
+    const stillOver = isComplete(live) && rule.hardLimitSeconds !== null && live.seedingSeconds >= rule.hardLimitSeconds;
+    const recheck = hardLimit
+      ? this.applyGuards(
+          { ...toTracking(row), state: stillOver ? 'READY' : 'SEEDING', blockedReason: null, reason: stillOver ? row.reason : 'The hard limit is no longer reached.' },
+          { ...rule, action },
+          client,
+          settings,
+        )
+      : this.applyGuards(evaluate(toTracking(row), obs, rule, { maxGapMs: settings.pollIntervalSeconds * 2500 }), rule, client, settings);
     if (recheck.state !== 'READY') {
       store.saveTracked({
         ...row,
@@ -569,26 +592,26 @@ export class Poller {
     }
 
     try {
-      if (rule.action === 'stop') await api.stop(row.hash);
-      else await api.remove(row.hash, rule.action === 'remove_with_files');
+      if (action === 'stop') await api.stop(row.hash);
+      else await api.remove(row.hash, action === 'remove_with_files');
     } catch (err) {
       const attempts = row.cleanupAttempts + 1;
       const delay = Math.min(MAX_BACKOFF_MS, 60_000 * 2 ** (attempts - 1));
       store.saveTracked({ ...row, cleanupAttempts: attempts, nextAttemptAt: this.now() + delay });
-      record('failed', errorText(err), rule.action, live);
-      log.error({ client: client.name, torrent: row.name, action: rule.action, err: errorText(err), retryInSeconds: delay / 1000 }, 'Cleanup failed; will retry');
+      record('failed', errorText(err), action, live);
+      log.error({ client: client.name, torrent: row.name, action, err: errorText(err), retryInSeconds: delay / 1000 }, 'Cleanup failed; will retry');
       return;
     }
     store.saveTracked({
       ...row,
       state: 'COMPLETED',
-      reason: `Cleanup performed (${rule.action}).`,
+      reason: hardLimit ? 'Removed by the hard limit (torrent and files).' : `Cleanup performed (${action}).`,
       blockedReason: null,
       completedAt: this.now(),
       nextAttemptAt: null,
     });
-    record('success', null, rule.action, live);
-    log.info({ client: client.name, torrent: row.name, action: rule.action }, 'Cleanup performed');
+    record('success', null, action, live);
+    log.info({ client: client.name, torrent: row.name, action, hardLimit }, 'Cleanup performed');
   }
 }
 

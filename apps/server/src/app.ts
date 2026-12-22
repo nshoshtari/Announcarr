@@ -74,6 +74,10 @@ const ruleSchema = z.object({
   graceSeconds: z.number().int().min(0).max(7 * 86400).default(0),
   action: z.enum(['stop', 'remove', 'remove_with_files']),
   enabled: z.boolean().default(true),
+  hardLimitSeconds: z.number().int().positive().max(3650 * 86400).nullable().default(null),
+}).refine((r) => r.hardLimitSeconds === null || r.hardLimitSeconds > r.minSeedSeconds, {
+  message: 'The hard limit must be longer than the minimum seeding time',
+  path: ['hardLimitSeconds'],
 });
 
 const settingsSchema = z
@@ -336,8 +340,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.get('/api/metrics', async (req) => {
-    const q = z.object({ range: z.enum(Object.keys(RANGES) as [keyof typeof RANGES, ...Array<keyof typeof RANGES>]).default('7d') }).parse(req.query);
-    return buildMetrics(store, poller, q.range, Date.now());
+    const q = z
+      .object({
+        range: z.enum(Object.keys(RANGES) as [keyof typeof RANGES, ...Array<keyof typeof RANGES>]).default('7d'),
+        client: z.coerce.number().int().positive().optional(),
+      })
+      .parse(req.query);
+    return buildMetrics(store, poller, q.range, Date.now(), q.client ?? null);
   });
 
   app.get('/api/history', async (req) => {

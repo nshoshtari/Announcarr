@@ -49,7 +49,8 @@ const Row = ({ label, value, hint }: { label: string; value: React.ReactNode; hi
 
 export function MetricsPage() {
   const [range, setRange] = useState<MetricsRange>('7d');
-  const { data, error } = usePoll<Metrics>(`/api/metrics?range=${range}`, 30000);
+  const [clientId, setClientId] = useState('');
+  const { data, error } = usePoll<Metrics>(`/api/metrics?range=${range}${clientId ? `&client=${clientId}` : ''}`, 30000);
   const t = data?.cleanup.totals;
   const cur = data?.current;
   const waiting = cur ? cur.waitingBytes.awaiting + cur.waitingBytes.observed + cur.waitingBytes.ready : 0;
@@ -57,6 +58,10 @@ export function MetricsPage() {
   return (
     <>
       <PageHead title="Metrics">
+        <select value={clientId} onChange={(e) => setClientId(e.target.value)} aria-label="Client">
+          <option value="">All clients</option>
+          {(data?.clientOptions ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
         <select value={range} onChange={(e) => setRange(e.target.value as MetricsRange)} aria-label="Time range">
           <option value="24h">Last 24 hours</option>
           <option value="7d">Last 7 days</option>
@@ -69,7 +74,7 @@ export function MetricsPage() {
         <>
           <div className="summary">
             <div><b>{bytes(t!.bytesFreed)}</b> Space freed</div>
-            <div><b>{t!.removed}</b> Removed{t!.manual > 0 && <span className="muted"> ({t!.manual} manual)</span>}</div>
+            <div><b>{t!.removed}</b> Removed{(t!.manual > 0 || t!.hardLimit > 0) && <span className="muted"> ({t!.manual} manual, {t!.hardLimit} hard limit)</span>}</div>
             <div><b>{t!.stopped}</b> Stopped</div>
             <div><b>{t!.failed}</b> Failed</div>
             <div><b>{t!.dryRun}</b> Dry-run decisions</div>

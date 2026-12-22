@@ -201,3 +201,18 @@ describe('metrics endpoint', () => {
     expect(ok.json()).toMatchObject({ range: '7d', cleanup: { totals: { removed: 0 } } });
   });
 });
+
+describe('rule hard limit validation', () => {
+  it('requires the hard limit to exceed the minimum seeding time', async () => {
+    const { s, app } = await start();
+    const cookie = await login(app);
+    const body = { clientId: s.client.id, name: 'HL', hosts: ['t.example.org'], minRatio: 1, minSeedSeconds: 3600, graceSeconds: 0, action: 'stop' };
+    const bad = await app.inject({ method: 'POST', url: '/api/rules', headers: { cookie }, payload: { ...body, hardLimitSeconds: 3600 } });
+    expect(bad.statusCode).toBe(400);
+    const ok = await app.inject({ method: 'POST', url: '/api/rules', headers: { cookie }, payload: { ...body, hardLimitSeconds: 7200 } });
+    expect(ok.statusCode).toBe(201);
+    expect(ok.json()).toMatchObject({ hardLimitSeconds: 7200 });
+    const none = await app.inject({ method: 'POST', url: '/api/rules', headers: { cookie }, payload: { ...body, name: 'HL2' } });
+    expect(none.json()).toMatchObject({ hardLimitSeconds: null });
+  });
+});

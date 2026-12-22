@@ -22,6 +22,7 @@ const rule: RuleConfig = {
   graceSeconds: 0,
   action: 'stop',
   enabled: true,
+  hardLimitSeconds: null,
 };
 const opts = { maxGapMs: 150_000 };
 const T0 = 1_000_000;
