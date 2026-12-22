@@ -1,4 +1,4 @@
-import { HARD_LIMIT_SUFFIX, MANUAL_RULE_NAME, type Poller } from './poller.js';
+import { DISK_GUARD_SUFFIX, HARD_LIMIT_SUFFIX, MANUAL_RULE_NAME, type Poller } from './poller.js';
 import type { Store } from './store.js';
 
 export const RANGES = { '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000, '90d': 90 * 86_400_000 } as const;
@@ -33,9 +33,11 @@ export interface Metrics {
     blocked: Bucket[];
     /** Torrents whose cleanup has failed at least once and is waiting to retry. */
     pendingRetry: number;
+    /** Disk space guards that are tripped right now. */
+    guards: Array<{ ruleId: number; ruleName: string; clientName: string; trippedAt: number; thresholdBytes: number }>;
   };
   cleanup: {
-    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; hardLimit: number; failed: number; dryRun: number; bytesFreed: number };
+    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; hardLimit: number; diskGuard: number; failed: number; dryRun: number; bytesFreed: number };
     series: Array<{ t: number; removed: number; stopped: number; failed: number; bytesFreed: number }>;
     /** Total uploaded by torrents at the moment they were removed. */
     uploadedBytes: number;
@@ -54,6 +56,7 @@ export interface Metrics {
     gapResets: number;
     trackerBlocks: number;
     revalidationVetoes: number;
+    heldReleased: number;
   };
   trends: {
     states: Array<{ t: number } & StateCounts>;
@@ -127,6 +130,11 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
     waitingBytes: { awaiting: 0, observed: 0, ready: 0, blocked: 0 },
     blocked: [],
     pendingRetry: tracked.filter((r) => r.state !== 'COMPLETED' && r.cleanupAttempts > 0).length,
+    guards: store.listGuards().flatMap((g) => {
+      const rule = store.listRules().find((r) => r.id === g.ruleId);
+      const client = rule && clients.find((c) => c.id === rule.clientId);
+      return rule && client && rule.diskGuardBytes !== null ? [{ ruleId: rule.id, ruleName: rule.name, clientName: client.name, trippedAt: g.trippedAt, thresholdBytes: rule.diskGuardBytes }] : [];
+    }),
   };
   const blockedCounts = new Map<string, number>();
   for (const r of tracked) {
@@ -138,7 +146,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
   current.blocked = topN(blockedCounts, 20);
 
   // ---- cleanup outcomes (real actions only; dry-run is counted separately) ----
-  const totals = { removed: 0, removedWithFiles: 0, stopped: 0, manual: 0, hardLimit: 0, failed: 0, dryRun: 0, bytesFreed: 0 };
+  const totals = { removed: 0, removedWithFiles: 0, stopped: 0, manual: 0, hardLimit: 0, diskGuard: 0, failed: 0, dryRun: 0, bytesFreed: 0 };
   const series = new Map<number, { removed: number; stopped: number; failed: number; bytesFreed: number }>();
   const slot = (t: number) => {
     let s = series.get(t);
@@ -194,6 +202,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
       gr.removed++;
       if (h.ruleName === MANUAL_RULE_NAME) totals.manual++;
       if (h.ruleName?.endsWith(HARD_LIMIT_SUFFIX)) totals.hardLimit++;
+      if (h.ruleName?.endsWith(DISK_GUARD_SUFFIX)) totals.diskGuard++;
       if (h.action === 'remove_with_files') {
         totals.removedWithFiles++;
         totals.bytesFreed += freed;
@@ -202,6 +211,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
         gr.bytesFreed += freed;
       }
     }
+    if (h.ruleName?.endsWith(DISK_GUARD_SUFFIX)) continue; // a partial download removed to save space: not part of any seeding lifecycle
     uploadedBytes += h.uploadedBytes ?? 0;
     if (h.seedingSeconds !== null) {
       gt.seeds.push(h.seedingSeconds);
@@ -306,6 +316,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
         gapResets: e.gap_reset ?? 0,
         trackerBlocks: e.tracker_blocked ?? 0,
         revalidationVetoes: e.revalidation_veto ?? 0,
+        heldReleased: e.hold_released ?? 0,
       };
     })(),
     trends: {

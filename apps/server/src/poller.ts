@@ -49,9 +49,14 @@ export interface ManualRemoveResult {
 
 export const MANUAL_RULE_NAME = 'Manual removal';
 export const HARD_LIMIT_SUFFIX = ' (hard limit)';
+export const DISK_GUARD_SUFFIX = ' (disk guard)';
+/** A tripped guard only releases once free space is this much above its threshold, so it does not flap. */
+export const GUARD_RELEASE_FACTOR = 1.1;
 const CONCURRENCY = 4;
 const MAX_BACKOFF_MS = 3_600_000;
 const SNAPSHOT_EVERY_MS = 300_000;
+/** How often held torrents are checked, independently of the polling interval. */
+export const HOLD_INTERVAL_MS = 10_000;
 
 const errorText = (err: unknown) => (err instanceof ClientError ? err.message : err instanceof Error ? err.message : 'Unexpected error');
 
@@ -82,6 +87,13 @@ function cleanupContext(row: TrackedTorrent, live: TorrentInfo | null) {
   };
 }
 
+/** Only the exclusions: held torrents are exempt from the include filters (autobrr tags them regardless of category). */
+function isExcluded(client: ClientRecord, t: Pick<TorrentInfo, 'category' | 'tags'>): boolean {
+  return client.excludeCategories.includes(t.category) || t.tags.some((tag) => client.excludeTags.includes(tag));
+}
+
+const isPaused = (state: string) => /^(stopped|paused)/i.test(state);
+
 function toTracking(row: TrackedTorrent): Tracking {
   return {
     state: row.state === 'COMPLETED' ? 'READY' : row.state,
@@ -104,6 +116,11 @@ export class Poller {
   lastPollError: string | null = null;
   lastPollDurationMs: number | null = null;
   private readonly lastSnapshotAt = new Map<number, number>();
+  private holdRunning = false;
+  private holdTimer: NodeJS.Timeout | undefined;
+  private holdCurrent: Promise<unknown> = Promise.resolve();
+  private readonly guardLogged = new Set<string>();
+  private readonly guardRetry = new Map<string, { attempts: number; nextAt: number }>();
   private readonly now: () => number;
 
   constructor(private readonly deps: PollerDeps) {
@@ -120,13 +137,21 @@ export class Poller {
       if (!this.stopped) this.timer = setTimeout(() => void loop(), this.deps.store.getSettings().pollIntervalSeconds * 1000);
     };
     void loop();
+    const holdLoop = async () => {
+      this.holdCurrent = this.holdOnce();
+      await this.holdCurrent;
+      if (!this.stopped) this.holdTimer = setTimeout(() => void holdLoop(), HOLD_INTERVAL_MS);
+    };
+    void holdLoop();
   }
 
   /** Graceful stop: lets an in-flight cycle finish so no cleanup is interrupted halfway through bookkeeping. */
   async stop(): Promise<void> {
     this.stopped = true;
     clearTimeout(this.timer);
+    clearTimeout(this.holdTimer);
     await this.current;
+    await this.holdCurrent;
   }
 
   getClientStatuses(): ClientStatus[] {
@@ -247,6 +272,12 @@ export class Poller {
       log.info({ client: client.name, torrent: row.name }, 'Torrent is no longer present or managed; dropped its lifecycle record');
     }
 
+    try {
+      await this.updateGuards(client, api, rules);
+    } catch (err) {
+      log.warn({ client: client.name, err: errorText(err) }, 'Disk space guard failed; will retry next cycle');
+    }
+
     this.setStatus(client.id, {
       state: 'ok',
       lastAttemptAt: attemptAt,
@@ -256,6 +287,182 @@ export class Poller {
       failedTorrents: failures,
     });
     await this.snapshot(client, api, true, this.now() - attemptAt);
+  }
+
+  // ---- disk space guard ----
+
+  /**
+   * Keeps each guarded rule's tripped state in step with the client's free space, so the Metrics page stays accurate
+   * even when nothing is held. The guard itself only ever acts on held torrents (see runHold).
+   */
+  private async updateGuards(client: ClientRecord, api: TorrentClient, rules: RuleConfig[]): Promise<void> {
+    const { store, log } = this.deps;
+    const active = rules.filter((r) => r.enabled && r.diskGuardBytes !== null);
+    for (const r of rules) if (!active.includes(r)) store.releaseGuard(r.id); // limit removed or rule disabled
+    if (active.length === 0) return;
+    const free = await api.getFreeSpace().catch(() => null);
+    if (free === null) {
+      log.warn({ client: client.name }, 'Client does not report free disk space; the disk space guard cannot run');
+      return;
+    }
+    this.guardStates(client, rules, free);
+  }
+
+  /** Trips or releases each guarded rule for the given free space and returns the ids of the tripped ones. */
+  private guardStates(client: ClientRecord, rules: RuleConfig[], free: number): Set<number> {
+    const { store, log } = this.deps;
+    const tripped = new Set<number>();
+    for (const rule of rules.filter((r) => r.enabled && r.diskGuardBytes !== null)) {
+      const limit = rule.diskGuardBytes!;
+      const state = store.getGuard(rule.id);
+      if (!state) {
+        if (free < limit) {
+          store.tripGuard(rule.id, this.now());
+          tripped.add(rule.id);
+          log.warn({ client: client.name, rule: rule.name, freeBytes: free, limitBytes: limit }, 'Disk space guard tripped: held torrents matching this rule will be removed');
+        }
+      } else if (free >= limit * GUARD_RELEASE_FACTOR) {
+        store.releaseGuard(rule.id);
+        log.info({ client: client.name, rule: rule.name, freeBytes: free }, 'Disk space guard released');
+      } else {
+        tripped.add(rule.id);
+      }
+    }
+    return tripped;
+  }
+
+  // ---- held torrents (added paused, e.g. by autobrr) ----
+
+  /** Checks every client's held torrents once. Runs on its own short timer, separate from the polling cycle. */
+  async holdOnce(): Promise<void> {
+    if (this.holdRunning) return;
+    this.holdRunning = true;
+    try {
+      for (const client of this.deps.store.listClients()) {
+        if (!client.enabled || !client.holdTag) continue;
+        try {
+          await this.runHold(client);
+        } catch (err) {
+          this.deps.log.warn({ client: client.name, err: errorText(err) }, 'Could not process held torrents; will retry');
+        }
+      }
+    } finally {
+      this.holdRunning = false;
+    }
+  }
+
+  /**
+   * Torrents tagged with the client's hold tag were added paused. If a tripped disk space guard covers one it is
+   * removed before it ever contacts the tracker; otherwise it is started and the tag is removed.
+   */
+  private async runHold(client: ClientRecord): Promise<void> {
+    const { store, log } = this.deps;
+    const api = this.deps.createClient(client);
+    const held = (await api.listTorrents(client.holdTag)).filter((t) => !isExcluded(client, t));
+    if (held.length === 0) return;
+    const settings = store.getSettings();
+    const rules = store.listRules(client.id);
+
+    let tripped = new Set<number>();
+    if (rules.some((r) => r.enabled && r.diskGuardBytes !== null)) {
+      const free = await api.getFreeSpace().catch(() => null);
+      if (free === null) log.warn({ client: client.name }, 'Client does not report free disk space; held torrents are started without the disk space guard');
+      else tripped = this.guardStates(client, rules, free);
+    }
+
+    for (const t of held) {
+      const trackers = await api.getTrackers(t.hash);
+      const match = matchRule(rules, [...new Set([...trackers.map((x) => x.host), t.trackerHost].filter((h): h is string => !!h))]);
+      if (match.kind === 'match' && tripped.has(match.rule.id)) await this.guardRemove(client, api, match.rule, t, settings);
+      else await this.releaseHeld(client, api, t, settings);
+    }
+  }
+
+  private async releaseHeld(client: ClientRecord, api: TorrentClient, t: TorrentInfo, settings: Settings): Promise<void> {
+    const { store, log } = this.deps;
+    const key = `hold:${client.id}:${t.hash}:${t.addedOn}`;
+    if (settings.dryRun) {
+      if (!this.guardLogged.has(key)) {
+        this.guardLogged.add(key);
+        log.info({ client: client.name, torrent: t.name }, 'Dry run: would start this held torrent (it stays paused while dry-run is on)');
+      }
+      return;
+    }
+    try {
+      const live = await api.getTorrent(t.hash);
+      if (!live || live.addedOn !== t.addedOn || !live.tags.includes(client.holdTag) || isExcluded(client, live)) return;
+      if (isPaused(live.state)) await api.start(live.hash);
+      await api.removeTag(live.hash, client.holdTag);
+    } catch (err) {
+      log.warn({ client: client.name, torrent: t.name, err: errorText(err) }, 'Could not release a held torrent; will retry');
+      return;
+    }
+    store.addEvent(this.now(), client.id, 'hold_released');
+    log.info({ client: client.name, torrent: t.name }, 'Started a held torrent');
+  }
+
+  private async guardRemove(client: ClientRecord, api: TorrentClient, rule: RuleConfig, t: TorrentInfo, settings: Settings): Promise<void> {
+    const { store, log } = this.deps;
+    const key = `${client.id}:${t.hash}:${t.addedOn}`;
+    const record = (live: TorrentInfo, result: 'success' | 'failed' | 'dry-run', error: string | null) =>
+      store.addHistory({
+        at: this.now(),
+        clientId: client.id,
+        clientName: client.name,
+        torrentName: live.name,
+        hash: live.hash,
+        trackerHost: live.trackerHost,
+        ruleName: `${rule.name}${DISK_GUARD_SUFFIX}`,
+        ratio: live.ratio,
+        seedingSeconds: null,
+        eligibilityReason: null,
+        evidence: null,
+        action: 'remove_with_files',
+        dryRun: result === 'dry-run',
+        result,
+        error,
+        // What is freed is the partial download, not the full size.
+        sizeBytes: Math.max(0, live.size - (live.amountLeft ?? live.size)),
+        eligibleAt: null,
+        requiredRatio: null,
+        requiredSeedSeconds: null,
+        uploadedBytes: live.uploaded,
+      });
+
+    if (settings.dryRun) {
+      if (!this.guardLogged.has(key)) {
+        this.guardLogged.add(key);
+        record(t, 'dry-run', null);
+        log.info({ client: client.name, torrent: t.name }, 'Dry run: disk space guard would remove this held torrent');
+      }
+      return;
+    }
+    if (!settings.allowDeleteFiles) {
+      if (!this.guardLogged.has(key)) {
+        this.guardLogged.add(key);
+        record(t, 'failed', 'Deleting files is not enabled in Settings, so the disk space guard did not remove this download.');
+        log.warn({ client: client.name, torrent: t.name }, 'Disk space guard needs "Allow deleting downloaded files" in Settings');
+      }
+      return;
+    }
+    const retry = this.guardRetry.get(key);
+    if (retry && this.now() < retry.nextAt) return;
+
+    // Revalidate against the live client immediately before acting.
+    const live = await api.getTorrent(t.hash);
+    if (!live || live.addedOn !== t.addedOn || isComplete(live) || !live.tags.includes(client.holdTag) || isExcluded(client, live)) return;
+    try {
+      await api.remove(live.hash, true);
+    } catch (err) {
+      const attempts = (retry?.attempts ?? 0) + 1;
+      this.guardRetry.set(key, { attempts, nextAt: this.now() + Math.min(MAX_BACKOFF_MS, 60_000 * 2 ** (attempts - 1)) });
+      record(live, 'failed', errorText(err));
+      log.error({ client: client.name, torrent: live.name, err: errorText(err) }, 'Disk space guard could not remove a download; will retry');
+      return;
+    }
+    this.guardRetry.delete(key);
+    record(live, 'success', null);
+    log.info({ client: client.name, torrent: live.name }, 'Disk space guard removed a held torrent before it started');
   }
 
   /** Records state counts and health for trend charts, at most every few minutes per client. */

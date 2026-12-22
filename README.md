@@ -154,6 +154,7 @@ rule is never modified. (Upgrading from an older version copies your existing ru
 | Minimum seeding time | In **hours** (144 h = 6 days; 1440 h = 60 days). Use your tracker's rule for your user class. |
 | Additional grace | Extra wait after an announce is observed, to let the tracker process it. 5 to 10 minutes is a sensible start. |
 | Action | See [Cleanup actions](#cleanup-actions-and-safeguards). |
+| Disk space guard | Optional, in **GiB free**. While the client has less free space than this, torrents added paused (hold tag) that match the rule are removed instead of started. See [Disk space guard](#disk-space-guard). |
 | Hard limit | Optional, in **hours**. Once a torrent has seeded this long it is removed **with its files**, without waiting for an announce. Must exceed the minimum seeding time. See [Hard limit](#hard-limit). |
 
 Rules only apply to torrents whose tracker hostname matches. **Torrents that match no rule are never touched.** If a torrent matches more than
@@ -214,6 +215,33 @@ because their tracker never reports a usable announce countdown.
 - It keeps every other safeguard: **dry-run** only records it, and file deletion needs *Allow deleting downloaded files* in Settings plus an include category or tag
   (or the client opt-out). Otherwise the torrent is **blocked, never downgraded**.
 - It re-reads the torrent from the client just before acting, and the removal is recorded in History as `<rule name> (hard limit)`.
+
+### Disk space guard
+
+A rule can set a **disk space guard** (GiB free). It protects a disk by deciding the fate of torrents that arrive **paused**, for example from autobrr, before they ever
+contact the tracker. See [Held torrents](#held-torrents-autobrr-and-similar) for the setup (a **hold tag** on the client).
+
+Announcarr reads the client's free disk space each cycle. When it drops below the threshold the guard **trips**. A held torrent whose trackers match a rule with a tripped guard is
+then **removed together with its files without ever starting**, so the tracker never sees it. When free space is back **10% above the threshold** the guard releases
+(the margin stops it flapping on and off). Torrents that were already started, and anything without the hold tag, are never touched by the guard.
+
+- The threshold is absolute (GiB), because qBittorrent reports free space but not the volume's total size. It needs a client that reports free space; otherwise it does nothing and logs a warning.
+- Reading free space uses qBittorrent's full sync endpoint, so it adds a little load on very large libraries; it is only read for clients with a guarded rule.
+- **Dry-run** only records it. Deleting files must be enabled in Settings (*Allow deleting downloaded files*); without it a held torrent on a tripped guard stays paused, with one note in History.
+  The include category/tag requirement does not apply: these torrents never started.
+- Removals are recorded in History as `<rule name> (disk guard)`, and the Metrics page shows which guards are tripped.
+
+#### Held torrents (autobrr and similar)
+
+If torrents arrive from autobrr, add them **paused** and have autobrr give them a **tag** (set the same tag as the client's **Hold tag** in *Clients → Edit*). Every
+10 seconds, independent of the polling interval, Announcarr looks at that client's tagged torrents:
+
+- If a **tripped disk space guard** covers a torrent's rule, the torrent is **removed with its files before it ever started**.
+- Otherwise (room on the disk, no matching rule, or the rule has no guard) it is **started and the tag is removed**.
+- Torrents with an *exclude* category or tag are left alone, and so are paused torrents without the tag. Include filters do not apply to held torrents.
+- While **dry-run** is on nothing is started or removed, so held torrents stay paused. Turn dry-run off to let them through.
+- If the client does not report free space the guard cannot run and held torrents are simply started. Free space is also read while something is held.
+- A torrent is only released once it is in the client, so a new torrent may sit paused for up to ~10 seconds. This does not reduce seeding time, which counts from completion.
 
 ## Using it with Sonarr and Radarr
 

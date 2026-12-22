@@ -143,6 +143,14 @@ export const MIGRATIONS: string[] = [
    CREATE INDEX events_at ON events (at);`,
   // Optional hard limit: delete the torrent and its files once it has seeded this long, regardless of announce evidence.
   `ALTER TABLE rules ADD COLUMN hard_limit_seconds INTEGER;`,
+  // Disk space guard: per-rule free-space threshold, and the persisted tripped state.
+  `ALTER TABLE rules ADD COLUMN disk_guard_bytes INTEGER;
+   CREATE TABLE disk_guards (
+     rule_id INTEGER PRIMARY KEY REFERENCES rules(id) ON DELETE CASCADE,
+     tripped_at INTEGER NOT NULL
+   );`,
+  // Torrents carrying this tag were added paused (e.g. by autobrr) and are released, or removed by the disk space guard, by Announcarr.
+  `ALTER TABLE clients ADD COLUMN hold_tag TEXT NOT NULL DEFAULT '';`,
 ];
 
 export function openDatabase(dataDir: string): DatabaseSync {

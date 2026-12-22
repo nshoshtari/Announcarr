@@ -216,3 +216,15 @@ describe('rule hard limit validation', () => {
     expect(none.json()).toMatchObject({ hardLimitSeconds: null });
   });
 });
+
+describe('rule disk guard validation', () => {
+  it('stores an optional disk guard threshold', async () => {
+    const { s, app } = await start();
+    const cookie = await login(app);
+    const body = { clientId: s.client.id, name: 'G', hosts: ['t.example.org'], minRatio: 1, minSeedSeconds: 3600, graceSeconds: 0, action: 'stop' };
+    const ok = await app.inject({ method: 'POST', url: '/api/rules', headers: { cookie }, payload: { ...body, diskGuardBytes: 200 * 1024 ** 3 } });
+    expect(ok.json()).toMatchObject({ diskGuardBytes: 200 * 1024 ** 3 });
+    expect((await app.inject({ method: 'POST', url: '/api/rules', headers: { cookie }, payload: { ...body, name: 'G2', diskGuardBytes: -5 } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/rules', headers: { cookie }, payload: { ...body, name: 'G3' } })).json()).toMatchObject({ diskGuardBytes: null });
+  });
+});

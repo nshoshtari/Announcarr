@@ -49,11 +49,15 @@ export interface ClientVersion {
 
 export interface TorrentClient {
   testConnection(): Promise<ClientVersion>;
-  listTorrents(): Promise<TorrentInfo[]>;
+  /** All torrents, or only those carrying `tag`. */
+  listTorrents(tag?: string): Promise<TorrentInfo[]>;
   getTorrent(hash: string): Promise<TorrentInfo | null>;
   getTrackers(hash: string): Promise<TrackerInfo[]>;
   getReannounceSeconds(hash: string): Promise<number | null>;
   stop(hash: string): Promise<void>;
+  /** Starts (resumes) a stopped torrent. */
+  start(hash: string): Promise<void>;
+  removeTag(hash: string, tag: string): Promise<void>;
   remove(hash: string, deleteFiles: boolean): Promise<void>;
   /** Free disk space on the client's download volume, or null if it is not reported. */
   getFreeSpace(): Promise<number | null>;
@@ -173,6 +177,7 @@ export function normalizeBaseUrl(input: string): string {
 export class QbitClient implements TorrentClient {
   private cookie: string | null = null;
   private stopEndpoint: 'stop' | 'pause' | null = null;
+  private startEndpoint: 'start' | 'resume' | null = null;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
   private readonly readRetries: number;
@@ -289,9 +294,12 @@ export class QbitClient implements TorrentClient {
     return { version: version.trim(), apiVersion: apiVersion.trim() };
   }
 
-  async listTorrents(): Promise<TorrentInfo[]> {
-    const raw = await this.json(await this.read('torrents/info'), z.array(torrentSchema));
-    return raw.map(toInfo);
+  async listTorrents(tag?: string): Promise<TorrentInfo[]> {
+    const path = tag ? `torrents/info?tag=${encodeURIComponent(tag)}` : 'torrents/info';
+    const raw = await this.json(await this.read(path), z.array(torrentSchema));
+    const all = raw.map(toInfo);
+    // Filter again in case the client ignored the parameter.
+    return tag ? all.filter((t) => t.tags.includes(tag)) : all;
   }
 
   async getTorrent(hash: string): Promise<TorrentInfo | null> {
@@ -335,6 +343,27 @@ export class QbitClient implements TorrentClient {
     }
     const res = await this.call('torrents/pause', form);
     if (!res.ok) throw new ClientError(`qBittorrent pause returned HTTP ${res.status}`, 'http');
+  }
+
+  /** qBittorrent 5 renamed resume to start; fall back for 4.x. Mutations are never auto-retried. */
+  async start(hash: string): Promise<void> {
+    const form = new URLSearchParams({ hashes: hash });
+    if (this.startEndpoint !== 'resume') {
+      const res = await this.call('torrents/start', form);
+      if (res.ok) {
+        this.startEndpoint = 'start';
+        return;
+      }
+      if (res.status !== 404) throw new ClientError(`qBittorrent start returned HTTP ${res.status}`, 'http');
+      this.startEndpoint = 'resume';
+    }
+    const res = await this.call('torrents/resume', form);
+    if (!res.ok) throw new ClientError(`qBittorrent resume returned HTTP ${res.status}`, 'http');
+  }
+
+  async removeTag(hash: string, tag: string): Promise<void> {
+    const res = await this.call('torrents/removeTags', new URLSearchParams({ hashes: hash, tags: tag }));
+    if (!res.ok) throw new ClientError(`qBittorrent removeTags returned HTTP ${res.status}`, 'http');
   }
 
   async remove(hash: string, deleteFiles: boolean): Promise<void> {

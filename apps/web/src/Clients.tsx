@@ -13,6 +13,7 @@ interface Form {
   authMode: 'password' | 'apiKey' | 'basic';
   apiKey: string;
   allowUnscopedDeletion: boolean;
+  holdTag: string;
   enabled: boolean;
   includeCategories: string;
   excludeCategories: string;
@@ -20,16 +21,16 @@ interface Form {
   excludeTags: string;
 }
 
-const blank: Form = { name: '', url: 'http://', username: '', password: '', authMode: 'apiKey', apiKey: '', allowUnscopedDeletion: false, enabled: true, includeCategories: '', excludeCategories: '', includeTags: '', excludeTags: '' };
+const blank: Form = { name: '', url: 'http://', username: '', password: '', authMode: 'apiKey', apiKey: '', allowUnscopedDeletion: false, holdTag: '', enabled: true, includeCategories: '', excludeCategories: '', includeTags: '', excludeTags: '' };
 
 const toForm = (c: Client): Form => ({
-  id: c.id, name: c.name, url: c.url, username: c.username, password: '', authMode: c.authMode, apiKey: '', allowUnscopedDeletion: c.allowUnscopedDeletion, enabled: c.enabled,
+  id: c.id, name: c.name, url: c.url, username: c.username, password: '', authMode: c.authMode, apiKey: '', allowUnscopedDeletion: c.allowUnscopedDeletion, holdTag: c.holdTag, enabled: c.enabled,
   includeCategories: c.includeCategories.join(', '), excludeCategories: c.excludeCategories.join(', '),
   includeTags: c.includeTags.join(', '), excludeTags: c.excludeTags.join(', '),
 });
 
 const toBody = (f: Form) => ({
-  name: f.name, url: f.url, username: f.username, enabled: f.enabled, allowUnscopedDeletion: f.allowUnscopedDeletion,
+  name: f.name, url: f.url, username: f.username, enabled: f.enabled, allowUnscopedDeletion: f.allowUnscopedDeletion, holdTag: f.holdTag.trim(),
   authMode: f.authMode,
   ...(f.authMode !== 'apiKey' && f.password ? { password: f.password } : {}),
   ...(f.authMode === 'apiKey' && f.apiKey ? { apiKey: f.apiKey } : {}),
@@ -155,6 +156,12 @@ export function ClientsPage() {
             <Field label="Exclude categories"><input value={form.excludeCategories} onChange={(e) => set({ excludeCategories: e.target.value })} /></Field>
             <Field label="Only these tags"><input value={form.includeTags} onChange={(e) => set({ includeTags: e.target.value })} /></Field>
             <Field label="Exclude tags"><input value={form.excludeTags} onChange={(e) => set({ excludeTags: e.target.value })} /></Field>
+            <Field
+              label="Hold tag (for torrents added paused)"
+              hint="Optional. Have autobrr add torrents paused with this tag (e.g. announcarr-hold). Announcarr then starts each one within ~10 seconds and removes the tag, or removes it instead if a tripped disk space guard covers it, before it ever contacts the tracker. While dry-run is on, held torrents stay paused."
+            >
+              <input value={form.holdTag} onChange={(e) => set({ holdTag: e.target.value })} placeholder="announcarr-hold" />
+            </Field>
             <label className="check wide danger-zone">
               <input type="checkbox" checked={form.allowUnscopedDeletion} onChange={(e) => set({ allowUnscopedDeletion: e.target.checked })} /> Allow file deletion without an include category or tag
               <small>Off by default. Normally file deletion needs this client to be limited to an include category/tag (e.g. a Sonarr/Radarr post-import category) so nothing un-imported is deleted. Turn this on only if nothing needs to import or copy these files first. It still requires “Allow deleting downloaded files” in Settings and a rule using that action.</small>

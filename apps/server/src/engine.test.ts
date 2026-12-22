@@ -23,6 +23,7 @@ const rule: RuleConfig = {
   action: 'stop',
   enabled: true,
   hardLimitSeconds: null,
+  diskGuardBytes: null,
 };
 const opts = { maxGapMs: 150_000 };
 const T0 = 1_000_000;

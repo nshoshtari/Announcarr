@@ -91,6 +91,30 @@ describe('QbitClient', () => {
     expect(stops).toBe(1);
   });
 
+  it('starts torrents, falling back to resume for qBittorrent 4.x, and removes a tag', async () => {
+    const m = mockQbit({ 'auth/login': login, 'torrents/resume': () => new Response(''), 'torrents/removeTags': () => new Response('') });
+    const c = client(m);
+    await c.start('abcd');
+    await c.start('abcd');
+    await c.removeTag('abcd', 'hold');
+    expect(m.log.filter((l) => l.includes('torrents/start'))).toHaveLength(1); // learned that start is unsupported
+    expect(m.log.filter((l) => l.includes('torrents/resume'))).toHaveLength(2);
+    expect(m.log.some((l) => l.includes('torrents/removeTags'))).toBe(true);
+  });
+
+  it('lists only torrents with a tag, and reads free disk space', async () => {
+    const row = (hash: string, tags: string) => ({ hash, name: hash, progress: 0, ratio: 0, seeding_time: 0, state: 'stoppedDL', category: '', tags, added_on: 1, tracker: '', amount_left: 5, size: 5, uploaded: 0, downloaded: 0 });
+    const m = mockQbit({
+      'auth/login': login,
+      'torrents/info': () => json([row('aa', 'hold'), row('bb', 'other')]), // a server that ignores the tag parameter
+      'sync/maindata': () => json({ server_state: { free_space_on_disk: 12345 } }),
+    });
+    const c = client(m);
+    expect((await c.listTorrents('hold')).map((t) => t.hash)).toEqual(['aa']);
+    expect(m.log.some((l) => l.includes('tag=hold'))).toBe(true);
+    expect(await c.getFreeSpace()).toBe(12345);
+  });
+
   it('falls back to pause for qBittorrent 4.x', async () => {
     const m = mockQbit({ 'auth/login': login, 'torrents/pause': () => new Response('') });
     await client(m).stop('abcd');

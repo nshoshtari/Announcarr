@@ -54,6 +54,7 @@ const clientSchema = z.object({
   authMode: z.enum(['password', 'apiKey', 'basic']).default('password'),
   apiKey: z.string().trim().max(256).optional(),
   allowUnscopedDeletion: z.boolean().default(false),
+  holdTag: z.string().trim().max(64).refine((t) => !t.includes(','), 'A tag cannot contain a comma').default(''),
   enabled: z.boolean().default(true),
   includeCategories: list,
   excludeCategories: list,
@@ -75,6 +76,7 @@ const ruleSchema = z.object({
   action: z.enum(['stop', 'remove', 'remove_with_files']),
   enabled: z.boolean().default(true),
   hardLimitSeconds: z.number().int().positive().max(3650 * 86400).nullable().default(null),
+  diskGuardBytes: z.number().int().positive().max(2 ** 50).nullable().default(null),
 }).refine((r) => r.hardLimitSeconds === null || r.hardLimitSeconds > r.minSeedSeconds, {
   message: 'The hard limit must be longer than the minimum seeding time',
   path: ['hardLimitSeconds'],

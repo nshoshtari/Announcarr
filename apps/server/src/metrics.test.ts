@@ -137,7 +137,7 @@ describe('metrics per client', () => {
   it('limits every figure to the selected client and lists all clients as options', async () => {
     const a = setup({ rule: { action: 'remove' } });
     const other = a.store.createClient({ name: 'seedbox', url: 'http://other:8080', username: 'u', password: 'p-secret-1', authMode: 'password', enabled: true, includeCategories: [], excludeCategories: [], includeTags: [], excludeTags: [] });
-    a.store.createRule({ clientId: other.id, name: 'Other rule', hosts: ['tracker.example.org'], minRatio: 1, minSeedSeconds: 6 * 86400, graceSeconds: 0, action: 'remove', enabled: true, hardLimitSeconds: null });
+    a.store.createRule({ clientId: other.id, name: 'Other rule', hosts: ['tracker.example.org'], minRatio: 1, minSeedSeconds: 6 * 86400, graceSeconds: 0, action: 'remove', enabled: true, hardLimitSeconds: null, diskGuardBytes: null });
     const second = new (await import('./testkit.js')).FakeClient();
     a.fakes.set(other.id, second);
     a.fake.add(torrent({ ...eligible }));
