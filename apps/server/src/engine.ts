@@ -32,6 +32,8 @@ export interface RuleConfig {
   graceSeconds: number;
   action: CleanupAction;
   enabled: boolean;
+  /** If set, a torrent that has seeded this long is removed with its files regardless of announce evidence. */
+  hardLimitSeconds: number | null;
 }
 
 export type RuleMatch =

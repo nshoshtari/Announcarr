@@ -12,13 +12,14 @@ interface Form {
   minRatio: string;
   minSeedHours: string;
   graceMinutes: string;
+  hardLimitHours: string;
   action: CleanupAction;
   enabled: boolean;
 }
 
 const toForm = (r: Rule): Form => ({
   id: r.id, clientId: String(r.clientId), name: r.name, hosts: r.hosts.join(', '), minRatio: String(r.minRatio), minSeedHours: String(r.minSeedSeconds / 3600),
-  graceMinutes: String(r.graceSeconds / 60), action: r.action, enabled: r.enabled,
+  graceMinutes: String(r.graceSeconds / 60), hardLimitHours: r.hardLimitSeconds === null ? '' : String(r.hardLimitSeconds / 3600), action: r.action, enabled: r.enabled,
 });
 
 const toBody = (f: Form) => ({
@@ -28,6 +29,7 @@ const toBody = (f: Form) => ({
   minRatio: Number(f.minRatio),
   minSeedSeconds: Math.round(Number(f.minSeedHours) * 3600),
   graceSeconds: Math.round(Number(f.graceMinutes) * 60),
+  hardLimitSeconds: f.hardLimitHours.trim() === '' ? null : Math.round(Number(f.hardLimitHours) * 3600),
   action: f.action,
   enabled: f.enabled,
 });
@@ -41,7 +43,7 @@ export function RulesPage() {
   const [err, setErr] = useState<string>();
   const set = (p: Partial<Form>) => setForm((f) => (f ? { ...f, ...p } : f));
 
-  const blank = (): Form => ({ clientId: clients?.[0] ? String(clients[0].id) : '', name: '', hosts: '', minRatio: '1', minSeedHours: '144', graceMinutes: '10', action: settings?.defaultCleanupAction ?? 'stop', enabled: true });
+  const blank = (): Form => ({ clientId: clients?.[0] ? String(clients[0].id) : '', name: '', hosts: '', minRatio: '1', minSeedHours: '144', graceMinutes: '10', hardLimitHours: '', action: settings?.defaultCleanupAction ?? 'stop', enabled: true });
 
   async function save() {
     if (!form) return;
@@ -74,7 +76,7 @@ export function RulesPage() {
       {clients?.length === 0 && <p className="note">Add a client first. Rules are defined per client.</p>}
       <div className="tablewrap">
         <table>
-          <thead><tr>{['Client', 'Name', 'Trackers', 'Min ratio', 'Min seed time', 'Extra grace', 'Action', 'Enabled', ''].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+          <thead><tr>{['Client', 'Name', 'Trackers', 'Min ratio', 'Min seed time', 'Extra grace', 'Hard limit', 'Action', 'Enabled', ''].map((h) => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>
             {data?.map((r) => (
               <tr key={r.id}>
@@ -84,6 +86,7 @@ export function RulesPage() {
                 <td className="num">{ratio(r.minRatio)}</td>
                 <td className="num">{duration(r.minSeedSeconds)}</td>
                 <td className="num">{duration(r.graceSeconds)}</td>
+                <td className="num">{r.hardLimitSeconds === null ? '—' : duration(r.hardLimitSeconds)}</td>
                 <td>{ACTION_LABEL[r.action]}</td>
                 <td>{r.enabled ? 'Yes' : 'No'}</td>
                 <td className="rowactions">
@@ -92,7 +95,7 @@ export function RulesPage() {
                 </td>
               </tr>
             ))}
-            {data?.length === 0 && <tr><td colSpan={9} className="empty">No rules yet. Without a rule, no torrent is ever modified.</td></tr>}
+            {data?.length === 0 && <tr><td colSpan={10} className="empty">No rules yet. Without a rule, no torrent is ever modified.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -111,6 +114,16 @@ export function RulesPage() {
             <Field label="Minimum ratio"><input required type="number" step="0.01" min="0.01" value={form.minRatio} onChange={(e) => set({ minRatio: e.target.value })} /></Field>
             <Field label="Minimum seeding time (hours)"><input required type="number" step="1" min="1" value={form.minSeedHours} onChange={(e) => set({ minSeedHours: e.target.value })} /></Field>
             <Field label="Additional grace (minutes)" hint="Extra wait after an announce has been observed, to let the tracker process it."><input type="number" min="0" value={form.graceMinutes} onChange={(e) => set({ graceMinutes: e.target.value })} /></Field>
+            <Field label="Hard limit (hours, optional)" hint="Leave blank to disable. Once a torrent has seeded this long it is removed WITH its files, without waiting for an announce. Must be longer than the minimum seeding time.">
+              <input type="number" step="1" min="1" value={form.hardLimitHours} onChange={(e) => set({ hardLimitHours: e.target.value })} />
+            </Field>
+            {form.hardLimitHours.trim() !== '' && (
+              <p className="note error">
+                Destructive, and it ignores announce evidence, so it can cause a Hit and Run if your tracker needs more than this. It still obeys dry-run and the file-deletion
+                safeguards: “Allow deleting downloaded files” in Settings and an include category or tag on the client (or its opt-out).
+                {settings && !settings.allowDeleteFiles && ' File deletion is currently disabled, so matching torrents will be blocked.'}
+              </p>
+            )}
             <Field label="Cleanup action">
               <select value={form.action} onChange={(e) => set({ action: e.target.value as CleanupAction })}>
                 {(Object.keys(ACTION_LABEL) as CleanupAction[]).map((a) => <option key={a} value={a}>{ACTION_LABEL[a]}</option>)}

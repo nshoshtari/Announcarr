@@ -1,4 +1,4 @@
-import { MANUAL_RULE_NAME, type Poller } from './poller.js';
+import { HARD_LIMIT_SUFFIX, MANUAL_RULE_NAME, type Poller } from './poller.js';
 import type { Store } from './store.js';
 
 export const RANGES = { '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000, '90d': 90 * 86_400_000 } as const;
@@ -35,7 +35,7 @@ export interface Metrics {
     pendingRetry: number;
   };
   cleanup: {
-    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; failed: number; dryRun: number; bytesFreed: number };
+    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; hardLimit: number; failed: number; dryRun: number; bytesFreed: number };
     series: Array<{ t: number; removed: number; stopped: number; failed: number; bytesFreed: number }>;
     /** Total uploaded by torrents at the moment they were removed. */
     uploadedBytes: number;
@@ -138,7 +138,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
   current.blocked = topN(blockedCounts, 20);
 
   // ---- cleanup outcomes (real actions only; dry-run is counted separately) ----
-  const totals = { removed: 0, removedWithFiles: 0, stopped: 0, manual: 0, failed: 0, dryRun: 0, bytesFreed: 0 };
+  const totals = { removed: 0, removedWithFiles: 0, stopped: 0, manual: 0, hardLimit: 0, failed: 0, dryRun: 0, bytesFreed: 0 };
   const series = new Map<number, { removed: number; stopped: number; failed: number; bytesFreed: number }>();
   const slot = (t: number) => {
     let s = series.get(t);
@@ -193,6 +193,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
       gt.removed++;
       gr.removed++;
       if (h.ruleName === MANUAL_RULE_NAME) totals.manual++;
+      if (h.ruleName?.endsWith(HARD_LIMIT_SUFFIX)) totals.hardLimit++;
       if (h.action === 'remove_with_files') {
         totals.removedWithFiles++;
         totals.bytesFreed += freed;
@@ -207,7 +208,8 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
       gr.seeds.push(h.seedingSeconds);
     }
     if (h.ratio !== null) finalRatios.push(h.ratio);
-    if (h.ruleName === MANUAL_RULE_NAME) continue; // manual removals say nothing about the automatic lifecycle
+    // Manual removals and hard-limit removals bypass the announce lifecycle, so they say nothing about it.
+    if (h.ruleName === MANUAL_RULE_NAME || h.ruleName?.endsWith(HARD_LIMIT_SUFFIX)) continue;
     if (h.eligibleAt !== null) cleanupSeconds.push(Math.max(0, (h.at - h.eligibleAt) / 1000));
     const rm = h.ratio !== null && h.requiredRatio ? h.ratio / h.requiredRatio : null;
     const tm = h.seedingSeconds !== null && h.requiredSeedSeconds ? h.seedingSeconds / h.requiredSeedSeconds : null;

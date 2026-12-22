@@ -109,6 +109,7 @@ export const ruleInput = (over: Partial<RuleInput> = {}): RuleInput => ({
   graceSeconds: 0,
   action: 'stop',
   enabled: true,
+  hardLimitSeconds: null,
   ...over,
 });
 

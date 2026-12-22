@@ -154,6 +154,7 @@ rule is never modified. (Upgrading from an older version copies your existing ru
 | Minimum seeding time | In **hours** (144 h = 6 days; 1440 h = 60 days). Use your tracker's rule for your user class. |
 | Additional grace | Extra wait after an announce is observed, to let the tracker process it. 5 to 10 minutes is a sensible start. |
 | Action | See [Cleanup actions](#cleanup-actions-and-safeguards). |
+| Hard limit | Optional, in **hours**. Once a torrent has seeded this long it is removed **with its files**, without waiting for an announce. Must exceed the minimum seeding time. See [Hard limit](#hard-limit). |
 
 Rules only apply to torrents whose tracker hostname matches. **Torrents that match no rule are never touched.** If a torrent matches more than
 one rule it is blocked. If the tracker currently in use is not one of the rule's hostnames (many trackers use an alternate address, for example
@@ -202,6 +203,17 @@ global switch for deleting files.
 - Cleanup is **idempotent**: a completed torrent is never acted on again. Failures are retried with backoff (1 min up to 1 h) and logged to History.
 - A torrent's identity is its client, info hash and added-on time, so a torrent removed and re-added starts over, and the same hash on two clients
   is tracked separately.
+
+### Hard limit
+
+A rule can set a **hard limit**: once a torrent has seeded for that long (the client's seeding time), Announcarr removes it **and deletes its files**, whatever
+the rule's normal action is and **without waiting for an announce**. It is meant as a backstop for torrents that would otherwise sit forever, for example
+because their tracker never reports a usable announce countdown.
+
+- Because it ignores announce evidence, it can cause a Hit and Run if your tracker requires more than the limit. Set it well beyond your tracker's requirement.
+- It keeps every other safeguard: **dry-run** only records it, and file deletion needs *Allow deleting downloaded files* in Settings plus an include category or tag
+  (or the client opt-out). Otherwise the torrent is **blocked, never downgraded**.
+- It re-reads the torrent from the client just before acting, and the removal is recorded in History as `<rule name> (hard limit)`.
 
 ## Using it with Sonarr and Radarr
 

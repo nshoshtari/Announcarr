@@ -74,7 +74,7 @@ export function MetricsPage() {
         <>
           <div className="summary">
             <div><b>{bytes(t!.bytesFreed)}</b> Space freed</div>
-            <div><b>{t!.removed}</b> Removed{t!.manual > 0 && <span className="muted"> ({t!.manual} manual)</span>}</div>
+            <div><b>{t!.removed}</b> Removed{(t!.manual > 0 || t!.hardLimit > 0) && <span className="muted"> ({t!.manual} manual, {t!.hardLimit} hard limit)</span>}</div>
             <div><b>{t!.stopped}</b> Stopped</div>
             <div><b>{t!.failed}</b> Failed</div>
             <div><b>{t!.dryRun}</b> Dry-run decisions</div>
