@@ -94,6 +94,7 @@ export interface Client {
   username: string;
   authMode: 'password' | 'apiKey' | 'basic';
   allowUnscopedDeletion: boolean;
+  holdTag: string;
   enabled: boolean;
   includeCategories: string[];
   excludeCategories: string[];
@@ -113,6 +114,7 @@ export interface Rule {
   action: CleanupAction;
   enabled: boolean;
   hardLimitSeconds: number | null;
+  diskGuardBytes: number | null;
 }
 
 export interface Settings {
@@ -177,9 +179,10 @@ export interface Metrics {
     waitingBytes: { awaiting: number; observed: number; ready: number; blocked: number };
     blocked: Bucket[];
     pendingRetry: number;
+    guards: Array<{ ruleId: number; ruleName: string; clientName: string; trippedAt: number; thresholdBytes: number }>;
   };
   cleanup: {
-    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; hardLimit: number; failed: number; dryRun: number; bytesFreed: number };
+    totals: { removed: number; removedWithFiles: number; stopped: number; manual: number; hardLimit: number; diskGuard: number; failed: number; dryRun: number; bytesFreed: number };
     series: Array<{ t: number; removed: number; stopped: number; failed: number; bytesFreed: number }>;
     uploadedBytes: number;
     timeToCleanup: { samples: number; medianSeconds: number | null; avgSeconds: number | null; buckets: Bucket[] };
@@ -189,7 +192,7 @@ export interface Metrics {
     byRule: Breakdown[];
     failures: { byError: Bucket[]; retriedThenSucceeded: number };
   };
-  lifecycle: { announcesObserved: number; resetsRejected: number; gapResets: number; trackerBlocks: number; revalidationVetoes: number };
+  lifecycle: { announcesObserved: number; resetsRejected: number; gapResets: number; trackerBlocks: number; revalidationVetoes: number; heldReleased: number };
   trends: {
     states: Array<{ t: number } & StateCounts>;
     pollMs: Array<{ t: number; avg: number }>;

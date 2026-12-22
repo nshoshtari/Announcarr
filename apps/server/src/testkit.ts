@@ -53,9 +53,10 @@ export class FakeClient implements TorrentClient {
     this.check();
     return { version: 'v5.0.0', apiVersion: '2.11.0' };
   }
-  async listTorrents() {
+  async listTorrents(tag?: string) {
     this.check();
-    return [...this.torrents.values()];
+    const all = [...this.torrents.values()];
+    return tag ? all.filter((t) => t.tags.includes(tag)) : all;
   }
   async getTorrent(hash: string) {
     this.check();
@@ -72,6 +73,19 @@ export class FakeClient implements TorrentClient {
   async getFreeSpace() {
     this.check();
     return this.freeSpace;
+  }
+  async start(hash: string) {
+    this.check();
+    this.calls.push(`start:${hash}`);
+    if (this.stopError) throw this.stopError;
+    const t = this.torrents.get(hash);
+    if (t) this.torrents.set(hash, { ...t, state: 'downloading' });
+  }
+  async removeTag(hash: string, tag: string) {
+    this.check();
+    this.calls.push(`untag:${hash}:${tag}`);
+    const t = this.torrents.get(hash);
+    if (t) this.torrents.set(hash, { ...t, tags: t.tags.filter((x) => x !== tag) });
   }
   async stop(hash: string) {
     this.check();
@@ -110,6 +124,7 @@ export const ruleInput = (over: Partial<RuleInput> = {}): RuleInput => ({
   action: 'stop',
   enabled: true,
   hardLimitSeconds: null,
+  diskGuardBytes: null,
   ...over,
 });
 

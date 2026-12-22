@@ -74,7 +74,7 @@ export function MetricsPage() {
         <>
           <div className="summary">
             <div><b>{bytes(t!.bytesFreed)}</b> Space freed</div>
-            <div><b>{t!.removed}</b> Removed{(t!.manual > 0 || t!.hardLimit > 0) && <span className="muted"> ({t!.manual} manual, {t!.hardLimit} hard limit)</span>}</div>
+            <div><b>{t!.removed}</b> Removed{(t!.manual > 0 || t!.hardLimit > 0 || t!.diskGuard > 0) && <span className="muted"> ({t!.manual} manual, {t!.hardLimit} hard limit, {t!.diskGuard} disk guard)</span>}</div>
             <div><b>{t!.stopped}</b> Stopped</div>
             <div><b>{t!.failed}</b> Failed</div>
             <div><b>{t!.dryRun}</b> Dry-run decisions</div>
@@ -137,6 +137,16 @@ export function MetricsPage() {
               )}
             </section>
             <section className="card">
+              <h3>Disk space guard</h3>
+              {cur!.guards.length === 0 ? (
+                <p className="muted">No guard is tripped. A rule's guard trips when its client's free space drops below the rule's threshold.</p>
+              ) : (
+                cur!.guards.map((g) => (
+                  <Row key={g.ruleId} label={`${g.clientName} / ${g.ruleName}`} value={`tripped ${new Date(g.trippedAt).toLocaleString()}, below ${bytes(g.thresholdBytes)}`} />
+                ))
+              )}
+            </section>
+            <section className="card">
               <h3>Space waiting to be freed</h3>
               <p className="muted small">Size of torrents whose rule deletes files, by where they are in the lifecycle.</p>
               <Row label="Awaiting announce" value={bytes(cur!.waitingBytes.awaiting)} />
@@ -161,6 +171,7 @@ export function MetricsPage() {
               <Row label="Countdown resets not counted" value={data.lifecycle.resetsRejected} hint="Manual reannounce or client restart" />
               <Row label="Observation gaps (new baseline)" value={data.lifecycle.gapResets} hint="Missed polls or restarts" />
               <Row label="Blocked by an unhealthy tracker" value={data.lifecycle.trackerBlocks} />
+              <Row label="Held torrents started" value={data.lifecycle.heldReleased} hint="Torrents added paused (hold tag) that Announcarr started" />
               <Row label="Cleanups vetoed on re-check" value={data.lifecycle.revalidationVetoes} hint="Torrent changed or no longer ready just before acting" />
             </section>
           </div>

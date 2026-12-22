@@ -39,6 +39,8 @@ export interface ClientRecord {
   authMode: AuthMode;
   /** Opt-out of the rule that file deletion needs an include category/tag on this client. */
   allowUnscopedDeletion: boolean;
+  /** Tag marking torrents that were added paused and are waiting for Announcarr to start (or remove) them. Empty = off. */
+  holdTag: string;
   enabled: boolean;
   includeCategories: string[];
   excludeCategories: string[];
@@ -54,6 +56,7 @@ export interface ClientInput {
   password?: string;
   authMode?: AuthMode;
   allowUnscopedDeletion?: boolean;
+  holdTag?: string;
   /** Omit on update to keep the stored key. */
   apiKey?: string;
   enabled: boolean;
@@ -126,7 +129,7 @@ export interface HistoryEntry {
   uploadedBytes: number | null;
 }
 
-export type EventKind = 'announce_observed' | 'reset_rejected' | 'gap_reset' | 'tracker_blocked' | 'revalidation_veto';
+export type EventKind = 'hold_released' | 'announce_observed' | 'reset_rejected' | 'gap_reset' | 'tracker_blocked' | 'revalidation_veto';
 
 export interface Snapshot {
   at: number;
@@ -180,6 +183,7 @@ export class Store {
       username: String(r.username),
       authMode: String(r.auth_mode) as AuthMode,
       allowUnscopedDeletion: r.allow_unscoped_deletion === 1,
+      holdTag: String(r.hold_tag ?? ''),
       enabled: r.enabled === 1,
       includeCategories: arr(r.include_categories),
       excludeCategories: arr(r.exclude_categories),
@@ -211,8 +215,8 @@ export class Store {
   createClient(input: ClientInput): ClientRecord {
     const res = this.db
       .prepare(
-        `INSERT INTO clients (name, url, username, password_enc, api_key_enc, auth_mode, allow_unscoped_deletion, enabled, include_categories, exclude_categories, include_tags, exclude_tags, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO clients (name, url, username, password_enc, api_key_enc, auth_mode, allow_unscoped_deletion, hold_tag, enabled, include_categories, exclude_categories, include_tags, exclude_tags, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.name,
@@ -222,6 +226,7 @@ export class Store {
         input.authMode === 'apiKey' && input.apiKey ? this.secrets.encrypt(input.apiKey) : '',
         input.authMode ?? 'password',
         input.allowUnscopedDeletion ? 1 : 0,
+        input.holdTag ?? '',
         input.enabled ? 1 : 0,
         json(input.includeCategories),
         json(input.excludeCategories),
@@ -249,7 +254,7 @@ export class Store {
         json(input.excludeTags),
         id,
       );
-    this.db.prepare('UPDATE clients SET auth_mode = ?, allow_unscoped_deletion = ? WHERE id = ?').run(input.authMode ?? 'password', input.allowUnscopedDeletion ? 1 : 0, id);
+    this.db.prepare('UPDATE clients SET auth_mode = ?, allow_unscoped_deletion = ?, hold_tag = ? WHERE id = ?').run(input.authMode ?? 'password', input.allowUnscopedDeletion ? 1 : 0, input.holdTag ?? '', id);
     if (input.authMode !== 'apiKey') {
       this.db.prepare("UPDATE clients SET api_key_enc = '' WHERE id = ?").run(id);
     } else if (input.authMode === 'apiKey' && input.apiKey) {
@@ -279,6 +284,7 @@ export class Store {
       action: String(r.action) as CleanupAction,
       enabled: r.enabled === 1,
       hardLimitSeconds: num(r.hard_limit_seconds),
+      diskGuardBytes: num(r.disk_guard_bytes),
     };
   }
 
@@ -293,16 +299,35 @@ export class Store {
 
   createRule(input: RuleInput): RuleConfig {
     const res = this.db
-      .prepare('INSERT INTO rules (client_id, name, hosts, min_ratio, min_seed_seconds, grace_seconds, action, enabled, hard_limit_seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, input.hardLimitSeconds);
+      .prepare('INSERT INTO rules (client_id, name, hosts, min_ratio, min_seed_seconds, grace_seconds, action, enabled, hard_limit_seconds, disk_guard_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, input.hardLimitSeconds, input.diskGuardBytes);
     return { id: Number(res.lastInsertRowid), ...input };
   }
 
   updateRule(id: number, input: RuleInput): RuleConfig | null {
     const res = this.db
-      .prepare('UPDATE rules SET client_id = ?, name = ?, hosts = ?, min_ratio = ?, min_seed_seconds = ?, grace_seconds = ?, action = ?, enabled = ?, hard_limit_seconds = ? WHERE id = ?')
-      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, input.hardLimitSeconds, id);
+      .prepare('UPDATE rules SET client_id = ?, name = ?, hosts = ?, min_ratio = ?, min_seed_seconds = ?, grace_seconds = ?, action = ?, enabled = ?, hard_limit_seconds = ?, disk_guard_bytes = ? WHERE id = ?')
+      .run(input.clientId, input.name, json(input.hosts), input.minRatio, input.minSeedSeconds, input.graceSeconds, input.action, input.enabled ? 1 : 0, input.hardLimitSeconds, input.diskGuardBytes, id);
     return res.changes > 0 ? { id, ...input } : null;
+  }
+
+  // ---- disk guards ----
+
+  getGuard(ruleId: number): { trippedAt: number } | null {
+    const r = this.db.prepare('SELECT tripped_at FROM disk_guards WHERE rule_id = ?').get(ruleId) as Row | undefined;
+    return r ? { trippedAt: Number(r.tripped_at) } : null;
+  }
+
+  tripGuard(ruleId: number, at: number): void {
+    this.db.prepare('INSERT OR REPLACE INTO disk_guards (rule_id, tripped_at) VALUES (?, ?)').run(ruleId, at);
+  }
+
+  releaseGuard(ruleId: number): void {
+    this.db.prepare('DELETE FROM disk_guards WHERE rule_id = ?').run(ruleId);
+  }
+
+  listGuards(): Array<{ ruleId: number; trippedAt: number }> {
+    return (this.db.prepare('SELECT rule_id, tripped_at FROM disk_guards').all() as Row[]).map((r) => ({ ruleId: Number(r.rule_id), trippedAt: Number(r.tripped_at) }));
   }
 
   deleteRule(id: number): boolean {
