@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.0](https://github.com/nshoshtari/Announcarr/compare/v0.5.0...v0.6.0) (2026-12-22)
+
+
+### Features
+
+* add a per-rule disk space guard for torrents added paused ([#16](https://github.com/nshoshtari/Announcarr/issues/16)) ([fb8b86b](https://github.com/nshoshtari/Announcarr/commit/fb8b86baaf7726faec520b241fefee6249c695bb))
+* add an optional per-rule hard limit ([a05a784](https://github.com/nshoshtari/Announcarr/commit/a05a784b2b9071d27b98a8b13e61c03e88390360))
+* **metrics:** show metrics per client ([bcf1fb2](https://github.com/nshoshtari/Announcarr/commit/bcf1fb25a4ab4ea9674e6363e9e3a1840f782cd5))
+* per-client metrics and a per-rule hard limit ([48c3498](https://github.com/nshoshtari/Announcarr/commit/48c3498fdd7a1c60ce8ebb02c2e5fb62fcc3a89b))
+
 ## [0.5.0](https://github.com/nshoshtari/Announcarr/compare/v0.4.0...v0.5.0) (2026-12-18)
 
 
