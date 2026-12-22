@@ -15,6 +15,10 @@ export interface Breakdown { key: string; removed: number; stopped: number; fail
 
 export interface Metrics {
   range: Range;
+  /** The client these figures are limited to, or null for all clients. */
+  clientId: number | null;
+  /** Every client, for the selector (unaffected by the filter). */
+  clientOptions: Array<{ id: number; name: string }>;
   since: number;
   now: number;
   bucketMs: number;
@@ -96,11 +100,12 @@ export function blockedCategory(reason: string | null): string {
 const HOUR = 3600;
 const bucketOf = (at: number, ms: number) => Math.floor(at / ms) * ms;
 
-export function buildMetrics(store: Store, poller: Poller, range: Range, now: number): Metrics {
+export function buildMetrics(store: Store, poller: Poller, range: Range, now: number, clientId: number | null = null): Metrics {
   const bucketMs = BUCKET_MS[range];
   const since = now - RANGES[range];
-  const clients = store.listClients();
-  const tracked = store.listTracked();
+  const allClients = store.listClients();
+  const clients = clientId === null ? allClients : allClients.filter((c) => c.id === clientId);
+  const tracked = clientId === null ? store.listTracked() : store.listTracked(clientId);
 
   // ---- current ----
   const statesFor = (rows: typeof tracked): StateCounts => {
@@ -157,7 +162,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
     if (!g) m.set(key, (g = { removed: 0, stopped: 0, failed: 0, bytesFreed: 0, seeds: [] }));
     return g;
   };
-  for (const h of store.historySince(since)) {
+  for (const h of store.historySince(since).filter((e) => clientId === null || e.clientId === clientId)) {
     if (h.dryRun) {
       totals.dryRun++;
       continue;
@@ -216,7 +221,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
       .sort((a, b) => b.removed + b.stopped - (a.removed + a.stopped) || a.key.localeCompare(b.key));
 
   // ---- trends from snapshots ----
-  const snaps = store.snapshotsSince(since);
+  const snaps = store.snapshotsSince(since).filter((x) => clientId === null || x.clientId === clientId);
   const perBucket = new Map<number, Map<number, { n: number; sums: StateCounts }>>();
   const poll = new Map<number, { n: number; sum: number }>();
   const uptime = new Map<number, { ok: number; n: number }>();
@@ -264,6 +269,8 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
 
   return {
     range,
+    clientId,
+    clientOptions: allClients.map((c) => ({ id: c.id, name: c.name })),
     since,
     now,
     bucketMs,
@@ -290,7 +297,7 @@ export function buildMetrics(store: Store, poller: Poller, range: Range, now: nu
       failures: { byError: topN(errors), retriedThenSucceeded: succeededAfterFailure.size },
     },
     lifecycle: (() => {
-      const e = store.eventCountsSince(since);
+      const e = store.eventCountsSince(since, clientId ?? undefined);
       return {
         announcesObserved: e.announce_observed ?? 0,
         resetsRejected: e.reset_rejected ?? 0,

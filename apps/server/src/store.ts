@@ -452,8 +452,10 @@ export class Store {
     this.db.prepare('INSERT INTO events (at, client_id, kind) VALUES (?, ?, ?)').run(at, clientId, kind);
   }
 
-  eventCountsSince(since: number): Record<string, number> {
-    const rows = this.db.prepare('SELECT kind, COUNT(*) AS n FROM events WHERE at >= ? GROUP BY kind').all(since) as Row[];
+  eventCountsSince(since: number, clientId?: number): Record<string, number> {
+    const rows = (clientId === undefined
+      ? this.db.prepare('SELECT kind, COUNT(*) AS n FROM events WHERE at >= ? GROUP BY kind').all(since)
+      : this.db.prepare('SELECT kind, COUNT(*) AS n FROM events WHERE at >= ? AND client_id = ? GROUP BY kind').all(since, clientId)) as Row[];
     return Object.fromEntries(rows.map((r) => [String(r.kind), Number(r.n)]));
   }
 

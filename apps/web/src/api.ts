@@ -163,6 +163,8 @@ export interface Bucket { label: string; count: number }
 export interface Breakdown { key: string; removed: number; stopped: number; failed: number; bytesFreed: number; avgSeedSeconds: number | null }
 export interface Metrics {
   range: MetricsRange;
+  clientId: number | null;
+  clientOptions: Array<{ id: number; name: string }>;
   since: number;
   now: number;
   bucketMs: number;

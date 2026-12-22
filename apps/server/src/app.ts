@@ -336,8 +336,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   app.get('/api/metrics', async (req) => {
-    const q = z.object({ range: z.enum(Object.keys(RANGES) as [keyof typeof RANGES, ...Array<keyof typeof RANGES>]).default('7d') }).parse(req.query);
-    return buildMetrics(store, poller, q.range, Date.now());
+    const q = z
+      .object({
+        range: z.enum(Object.keys(RANGES) as [keyof typeof RANGES, ...Array<keyof typeof RANGES>]).default('7d'),
+        client: z.coerce.number().int().positive().optional(),
+      })
+      .parse(req.query);
+    return buildMetrics(store, poller, q.range, Date.now(), q.client ?? null);
   });
 
   app.get('/api/history', async (req) => {

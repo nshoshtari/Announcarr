@@ -132,3 +132,31 @@ describe('lifecycle metrics', () => {
     expect(m.cleanup.totals).toMatchObject({ failed: 1, removed: 1 });
   });
 });
+
+describe('metrics per client', () => {
+  it('limits every figure to the selected client and lists all clients as options', async () => {
+    const a = setup({ rule: { action: 'remove' } });
+    const other = a.store.createClient({ name: 'seedbox', url: 'http://other:8080', username: 'u', password: 'p-secret-1', authMode: 'password', enabled: true, includeCategories: [], excludeCategories: [], includeTags: [], excludeTags: [] });
+    a.store.createRule({ clientId: other.id, name: 'Other rule', hosts: ['tracker.example.org'], minRatio: 1, minSeedSeconds: 6 * 86400, graceSeconds: 0, action: 'remove', enabled: true });
+    const second = new (await import('./testkit.js')).FakeClient();
+    a.fakes.set(other.id, second);
+    a.fake.add(torrent({ ...eligible }));
+    second.add(torrent({ ...eligible, hash: 'bbbb' }));
+    await a.step(0, { reannounceSeconds: 3240 });
+    second.patch('bbbb', { reannounceSeconds: 3240 });
+    await a.step(60, { reannounceSeconds: 20 });
+    await a.step(60, { reannounceSeconds: 3600 });
+    await a.step(60, { reannounceSeconds: 3540 });
+    const all = buildMetrics(a.store, a.poller, '24h', a.clock.t);
+    const one = buildMetrics(a.store, a.poller, '24h', a.clock.t, a.client.id);
+    expect(all.cleanup.totals.removed + all.cleanup.totals.stopped).toBeGreaterThanOrEqual(1);
+    expect(one.clientId).toBe(a.client.id);
+    expect(one.clientOptions.map((c) => c.name).sort()).toEqual(['local', 'seedbox']);
+    expect(one.current.clients.map((c) => c.name)).toEqual(['local']);
+    expect(one.trends.uptime.map((u) => u.name)).toEqual(['local']);
+    expect(one.cleanup.byRule.every((r) => r.key.startsWith('local /'))).toBe(true);
+    const none = buildMetrics(a.store, a.poller, '24h', a.clock.t, 9999);
+    expect(none.cleanup.totals.removed).toBe(0);
+    expect(none.current.clients).toEqual([]);
+  });
+});
